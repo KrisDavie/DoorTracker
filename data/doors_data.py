@@ -5585,8 +5585,8 @@ complex_tiles = {
     },
     (9, 11): {
         "paths": [
-            {"Eastern Canonball Ledge Key Door EN", "Eastern Canonball Ledge Key Door WN"},
-            {"Eastern Canonball S", "Eastern Canonball N"},
+            {"Eastern Cannonball Ledge Key Door EN", "Eastern Cannonball Ledge WN"},
+            {"Eastern Cannonball S", "Eastern Cannonball N"},
         ],
     },
     (3, 12): {
@@ -5601,8 +5601,6 @@ simple_tiles = {
     (2, 0),
     (4, 0),
     (11, 0),
-    (15, 0),
-    (16, 1),
     (14, 1),
     (12, 1),  # Ice armos
     (13, 1),
