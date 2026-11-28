@@ -46,9 +46,12 @@ FUNCTIONS: tuple[tuple[types.FunctionType, Rule], ...] = (
     (Rules.bomb_rules, True),
     (Rules.set_rules, True),  # the rules it sets itself, after the others
 )
-# An "if" about a setting of the seed that is read from the game, as the randomizer writes it -> what holds in the
-# seeds that have it
-SETTINGS: dict[str, Rule] = {"world.swamp_patch_required[player]": ("not", SWAMP_IN_PLACE)}
+# What the randomizer asks about a setting of the seed that is read from the game, as it writes it in an "if" or in
+# a rule -> what holds in the seeds that have it
+SETTINGS: dict[str, Rule] = {
+    "world.swamp_patch_required[player]": ("not", SWAMP_IN_PLACE),
+    "state.world.swords[player] == 'swordless'": SWORDLESS,
+}
 # Tests whose definition asks about the seed's settings: the item that stands for them
 TESTS_BY_HAND = {
     "can_use_bombs": "Bombs",  # needs the bomb bag where there is one: read as room for bombs
@@ -103,6 +106,8 @@ class Reader:
             return self.named.get(node.id, True)
         if isinstance(node, ast.BoolOp):
             return combine("all" if isinstance(node.op, ast.And) else "any", [self.rule(v) for v in node.values])
+        if isinstance(node, ast.Compare):
+            return SETTINGS.get(ast.unparse(node), True)
         name = called(node)
         if not isinstance(node, ast.Call) or name is None:
             return True
