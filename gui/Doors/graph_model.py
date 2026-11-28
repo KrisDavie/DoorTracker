@@ -1029,6 +1029,8 @@ class GraphModel:
         # Way out of a kill room -> what killing its enemies takes
         killed = {way: self.kill_rule(room) for way, room in self._kill_ways().items()}
         seeded, marked = self._seeded_rules(), self._mark_rules()
+        # Doors a Trap Door mark blocks: all but the ones in open_trap_doors, which the randomizer keeps passable
+        trapped = {door for door, icon in self.special_doors.items() if icon == "Trap Door" and door not in open_trap_doors}
 
         def arrive(name: str, down: int) -> None:
             for region in regions_at(name):
@@ -1045,8 +1047,11 @@ class GraphModel:
                 region = queue.popleft()
                 down = reached[region]
                 for way_out in regions_to_doors.get(region, ()):
-                    # A dependent passage exits through its controller door, so it uses that door's link and marks.
-                    # Its own rules, looked up by its own name, still apply
+                    # A dependent passage exits through its controller door. It uses that door's link and the rules
+                    # the randomizer copies from a controller to its dependents: door kind and big key (bomb_rules
+                    # and the bk_doors loop in Rules.py). A trap on the controller does not block the dependent:
+                    # change_door_to_trap disconnects dependents only for a Normal controller, and both of those
+                    # are trap exceptions. Everything else is looked up by the passage's own name
                     door = out_by_door.get(way_out, way_out)
                     # A way through a barrier takes its colour down, and leaves it down. The way back from hitting
                     # a crystal switch leaves whichever the player likes
@@ -1055,6 +1060,7 @@ class GraphModel:
                         passage_rules.get(way_out, True),
                         seeded.get(way_out, True),
                         marked.get(door, True),
+                        way_out not in trapped,
                         beaten.get(way_out, True),
                         killed.get(way_out, True),
                         big_key if way_out in big_key_passages else True,
@@ -1785,19 +1791,18 @@ class GraphModel:
         return {way: combine("all", [rule for condition, rule in rules.items() if self._seed_has(condition)]) for way, rules in seeded_rules.items()}
 
     def _mark_rules(self) -> dict[str, Rule]:
-        """Door -> the rule its mark adds to exiting through it.
+        """Door -> the rule its mark adds to exiting through it, for the marks that also apply to the door's
+        dependent passages.
 
         Bomb Door and Dash Door use the randomizer's rule for that door kind. Big Key Door needs this dungeon's big
-        key. Trap Door blocks the exit, except for the doors in open_trap_doors, which the randomizer keeps passable.
-        A mark applies to the marked door only, not to the door it is linked to."""
+        key. A mark applies to the marked door only, not to the door it is linked to. Trap Door is not here: it
+        blocks only the door's own exit (see _walk)."""
         found: dict[str, Rule] = {}
         for door, icon in self.special_doors.items():
             if icon in DOOR_KINDS:
                 found[door] = door_kind_rules[DOOR_KINDS[icon]]
             elif icon == "Big Key Door":
                 found[door] = BIG_KEYS[self.dungeon_name]
-            elif icon == "Trap Door" and door not in open_trap_doors:
-                found[door] = False
         return found
 
     def _kill_ways(self) -> dict[str, str]:

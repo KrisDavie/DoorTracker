@@ -231,8 +231,8 @@ def test_a_door_another_region_can_go_out_by_is_come_in_by_to_its_own_region():
     assert model.door_state("Ice Cross Right ES") is DoorState.UNROUTED
 
 
-def test_a_mark_on_a_door_goes_for_the_passage_the_randomizer_has_go_out_by_it():
-    # Out of Mire's falling bridge room by its south west door, from where the room is come in to by its west one
+def test_a_bomb_mark_on_a_controller_door_applies_to_its_dependent_passage_and_a_trap_mark_does_not():
+    # Mire Falling Bridge Primary Path exits through Mire Falling Bridge WS, from the region entered by the W door
     model = new_model("Misery_Mire")
     model.add_tile(DOORS["Mire Falling Bridge WS"].tile, has_been_lit=True)
     model.add_lobby_door("Mire Falling Bridge W", "Misery_Mire")
@@ -242,8 +242,9 @@ def test_a_mark_on_a_door_goes_for_the_passage_the_randomizer_has_go_out_by_it()
     assert model.door_state("Mire Lone Shooter WS") is DoorState.BLOCKED
     model.set_items(frozenset({"Bombs"}))
     assert model.door_state("Mire Lone Shooter WS") is DoorState.OPEN
+    model.set_items(frozenset())
     model.annotate("Mire Falling Bridge WS", "Trap Door", [])
-    assert model.door_state("Mire Lone Shooter WS") is DoorState.BLOCKED
+    assert model.door_state("Mire Lone Shooter WS") is DoorState.OPEN
 
 
 def test_the_way_past_ganons_towers_middle_boss_takes_the_cape_when_it_is_trinexx():
