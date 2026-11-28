@@ -1,10 +1,11 @@
 """Mouse handling in the map view, driven with real mouse events."""
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtGui import QTransform
 from PySide6.QtTest import QTest
 
 from gui.Doors.rooms import DOORS
-from gui.qt.graph_page import Hit
+from gui.qt.graph_page import CountsItem, DoorsItem, Hit, IconItem, PlayerItem
 from support import grow, open_doors, positions
 
 
@@ -121,6 +122,22 @@ def test_dragging_moves_the_whole_block_and_pins_nothing(window, app):
 
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, start + QPoint(60, 24))
     assert model.fixed == block
+
+
+def test_the_player_is_drawn_over_a_rooms_counts_and_those_over_its_icons_and_door_dots(window, app):
+    page = page_with_map(window, app)
+    model = page.model
+    tile = next(tile for tile in model.tiles if open_doors(model, tile))
+    door = open_doors(model, tile)[0]
+    model.annotate(door, "Bomb Door", [])
+    page.rebuild()
+    # The player stands on the door with the icon
+    page.auto_draw_player(DOORS[door].x * 512, DOORS[door].y * 512, tile)
+    assert page._player.isVisible()
+    # The items whose bounding box is at the player, topmost first
+    at = page.scene.items(page._player.pos(), Qt.ItemSelectionMode.IntersectsItemBoundingRect, Qt.SortOrder.DescendingOrder, QTransform())
+    kinds = [type(item) for item in at if isinstance(item, (PlayerItem, CountsItem, IconItem, DoorsItem))]
+    assert kinds[:4] == [PlayerItem, CountsItem, IconItem, DoorsItem]
 
 
 def test_the_arrow_on_the_tab_of_the_players_dungeon_moves_no_tab(window, app):

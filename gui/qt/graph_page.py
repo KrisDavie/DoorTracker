@@ -106,6 +106,9 @@ KEY_PICTURES = {"enemy": "Small Key", "big key": BIG_KEY_PICTURE}  # a dropped k
 BOSS_SIZE = 12.0  # side of a boss room's boss
 PLATE_EDGE = 0.75  # how much of its plate shows round a boss, or one of a kill room's enemies
 COUNT_SIZE = 6  # height of a room's counts of pots and enemies
+# Drawing order of the scene's items, bottom to top. Items with the same value stack in the order they were added.
+# Z_DOORS is one DoorsItem per node; its child items draw over it: the icons on its doors, then its counts
+Z_REACH, Z_ROOM, Z_LABEL, Z_LINK, Z_LINK_STRONG, Z_DOORS, Z_PLAYER, Z_RUBBER = 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4
 TIP_DELAY = 400  # ms the mouse stays on a count before what it counts pops up
 # A room this close to where it is drawn is not redrawn: under half a pixel at full zoom. A settled map still
 # shifts by less than this on every solver step, which would otherwise redraw everything
@@ -321,7 +324,7 @@ class RoomItem(QGraphicsItem):
         self.title = "Dark room" if self.hidden else model.rooms.title(node)
         self.pinned = node in model.fixed
         self.keep_expanded = node in model.kept_expanded
-        self.setZValue(1)
+        self.setZValue(Z_ROOM)
 
     @staticmethod
     def _around(pieces, grow):
@@ -428,7 +431,7 @@ class LabelItem(QGraphicsItem):
         metrics = QFontMetricsF(self.font)
         first = room.pieces[0]
         self.tag = QRectF(first.left(), first.top(), metrics.horizontalAdvance(self.text) + 7, metrics.height() + 2)
-        self.setZValue(1.5)
+        self.setZValue(Z_LABEL)
         self.setOpacity(0.5)
         self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
 
@@ -462,7 +465,7 @@ class ReachItem(QGraphicsItem):
         self.outlines: list[QPainterPath] = []  # of the push between rooms, one per shape
         self._merged: dict[tuple, QPainterPath] = {}  # see _outline
         self.bounds = QRectF()
-        self.setZValue(0.5)
+        self.setZValue(Z_REACH)
         self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
 
     def refresh(self):
@@ -526,7 +529,8 @@ class ReachItem(QGraphicsItem):
 
 
 class DoorsItem(QGraphicsItem):
-    """Door dots and player marker of one node, above the links."""
+    """What is drawn on one node above the links: checks, bosses, kill room enemies, then door dots. Its child
+    items draw over it: the icons on its doors (IconItem), then its counts (CountsItem)."""
 
     def __init__(self, page: GraphPage, node: Node):
         super().__init__()
@@ -539,7 +543,7 @@ class DoorsItem(QGraphicsItem):
         self.dots = page.model.door_dots(node)
         self.checks = page.model.check_spots(node) if page.top.settings["show_checks"] else []
         self.bosses = page.model.boss_spots(node)
-        self.setZValue(3)
+        self.setZValue(Z_DOORS)
         # Hit shape is the dots only
         self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
 
@@ -596,22 +600,6 @@ class DoorsItem(QGraphicsItem):
                 painter.setOpacity(0.35 if check.name in page.top.collected else 1.0)
                 draw_pixel_art(painter, QRectF(check.x - wide / 2, check.y - tall / 2, wide, tall), shown)
                 painter.setOpacity(1.0)
-        # How many pots, and how many enemies, here are checks still to be had
-        counts = self.counts()
-        if counts:
-            font = QFont()
-            font.setPixelSize(COUNT_SIZE)
-            font.setBold(True)
-            painter.setFont(font)
-        for kind, box, left in counts:
-            shown = page.assets.pot() if kind == "pot" else page.assets.icon("Skull")
-            assert shown is not None  # the sheet has a skull
-            draw_pixel_art(painter, QRectF(box.left(), box.top(), COUNT_SIZE, COUNT_SIZE), shown)
-            # White on a black edge, to read over the room
-            for dx, dy, colour in ((0.5, 0.5, "black"), (-0.5, -0.5, "black"), (0.5, -0.5, "black"), (-0.5, 0.5, "black"), (0, 0, "white")):
-                painter.setPen(QColor(colour))
-                number = box.adjusted(COUNT_SIZE + 1 + dx, dy, dx, dy)
-                painter.drawText(number, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(len(left)))
         # A boss room's boss. Until the player has picked it, a skull with a question mark on the corner
         half = BOSS_SIZE / 2
         for boss in self.bosses:
@@ -646,19 +634,71 @@ class DoorsItem(QGraphicsItem):
             painter.setPen(QPen(QColor(edge), outline))
             painter.setBrush(QColor(fill))
             painter.drawEllipse(QPointF(dot.x, dot.y), radius, radius)
-        player = page.model.player
-        if player is not None and player.node == self.node and self.node not in page.model.compact:
-            x = (player.x / 512 - 0.5) * THUMB
-            y = (player.y / 512 - 0.5) * THUMB
-            head = page.top.player_head()
-            if head is None:
-                painter.setPen(QPen(QColor(PLAYER), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-                painter.drawLine(QPointF(x - 7, y - 7), QPointF(x + 7, y + 7))
-                painter.drawLine(QPointF(x + 7, y - 7), QPointF(x - 7, y + 7))
-            else:
-                # Much larger than it is in the room, to be found at a glance, and with its pixels kept square
-                painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
-                painter.drawPixmap(QRectF(x - PLAYER_HEAD / 2, y - PLAYER_HEAD / 2, PLAYER_HEAD, PLAYER_HEAD), head, QRectF(head.rect()))
+
+
+class CountsItem(QGraphicsItem):
+    """A node's counts of the pots and enemies that are checks still to be had. A child of the node's DoorsItem,
+    stacked above its icons, so nothing of the node covers them."""
+
+    def __init__(self, doors: DoorsItem):
+        super().__init__(doors)
+        self.doors = doors
+        self.setZValue(1)  # among the DoorsItem's children: the icons are at 0
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+
+    def boundingRect(self):
+        return self.doors.boundingRect()
+
+    def shape(self):
+        return QPainterPath()
+
+    def paint(self, painter, option, widget=None):
+        counts = self.doors.counts()
+        if not counts:
+            return
+        assets = self.doors.page.assets
+        font = QFont()
+        font.setPixelSize(COUNT_SIZE)
+        font.setBold(True)
+        painter.setFont(font)
+        for kind, box, left in counts:
+            shown = assets.pot() if kind == "pot" else assets.icon("Skull")
+            assert shown is not None  # the sheet has a skull
+            draw_pixel_art(painter, QRectF(box.left(), box.top(), COUNT_SIZE, COUNT_SIZE), shown)
+            # White on a black edge, to read over the room
+            for dx, dy, colour in ((0.5, 0.5, "black"), (-0.5, -0.5, "black"), (0.5, -0.5, "black"), (-0.5, 0.5, "black"), (0, 0, "white")):
+                painter.setPen(QColor(colour))
+                number = box.adjusted(COUNT_SIZE + 1 + dx, dy, dx, dy)
+                painter.drawText(number, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(len(left)))
+
+
+class PlayerItem(QGraphicsItem):
+    """The player marker: the player's head, or a red X until the sprite has been read. One per map, above every
+    node's items. GraphPage._place_player moves it to the player and hides it when there is none."""
+
+    def __init__(self, page: GraphPage):
+        super().__init__()
+        self.page = page
+        self.setZValue(Z_PLAYER)
+        self.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+
+    def boundingRect(self):
+        half = PLAYER_HEAD / 2 + 2
+        return QRectF(-half, -half, 2 * half, 2 * half)
+
+    def shape(self):
+        return QPainterPath()
+
+    def paint(self, painter, option, widget=None):
+        head = self.page.top.player_head()
+        if head is None:
+            painter.setPen(QPen(QColor(PLAYER), 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+            painter.drawLine(QPointF(-7, -7), QPointF(7, 7))
+            painter.drawLine(QPointF(7, -7), QPointF(-7, 7))
+        else:
+            # Much larger than it is in the room, to be found at a glance, and with its pixels kept square
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+            painter.drawPixmap(QRectF(-PLAYER_HEAD / 2, -PLAYER_HEAD / 2, PLAYER_HEAD, PLAYER_HEAD), head, QRectF(head.rect()))
 
 
 class IconItem(QGraphicsItem):
@@ -767,7 +807,7 @@ class LinkItem(QGraphicsPathItem):
         way = one_way(model, edge)
         self.one_way = way is not None
         self.backwards = way == (b, a)  # the arrow's head is at a
-        self.setZValue(2)
+        self.setZValue(Z_LINK)
         self.set_state(faded=False, strong=False)
         self.update_path()
 
@@ -784,7 +824,7 @@ class LinkItem(QGraphicsPathItem):
         self.setPen(pen)
         if self.arrow is not None:
             self.arrow.setBrush(pen.color())
-        self.setZValue(2.5 if strong else 2)
+        self.setZValue(Z_LINK_STRONG if strong else Z_LINK)
 
     def update_path(self):
         pos = self.page.model.pos
@@ -1002,6 +1042,7 @@ class GraphPage(QWidget):
         self._drawn_at: dict[Node, tuple[float, float]] = {}  # where each room's items were last put
         self._reach: ReachItem | None = None
         self._rubber: QGraphicsLineItem | None = None
+        self._player: PlayerItem | None = None  # made anew by rebuild, like every scene item
         self._needs_fit = True
         self._settling_size = False
         self._forces_stale = False  # a force setting changed while this tab was hidden
@@ -1165,6 +1206,10 @@ class GraphPage(QWidget):
                 IconItem(self._doors[node], self, door, x, y, picture, lobby=lobby, direction=direction)
             else:
                 IconItem(self._doors[node], self, door, x, y, icon)
+        for doors in self._doors.values():
+            CountsItem(doors)
+        self._player = PlayerItem(self)
+        self.scene.addItem(self._player)
 
         colours = dict(zip(model.door_links, link_colours(len(model.door_links))))
         for edge in model.edges():
@@ -1187,6 +1232,18 @@ class GraphPage(QWidget):
             self.fit_view()
         self.top.map_changed()
 
+    def _place_player(self) -> None:
+        """Move the player marker to where the model has the player. Hidden when there is no player, or the
+        player's node is not drawn or is collapsed."""
+        model, player, marker = self.model, self.model.player, self._player
+        if marker is None:
+            return  # no scene items yet
+        shown = player is not None and player.node in self._rooms and player.node in model.pos and player.node not in model.compact
+        marker.setVisible(shown)
+        if player is not None and shown:
+            x, y = model.pos[player.node]
+            marker.setPos(x + (player.x / 512 - 0.5) * THUMB, y + (player.y / 512 - 0.5) * THUMB)
+
     def update_positions(self, links: bool = True) -> None:
         """Move existing items to the model's positions. The per-frame path: only what moved is touched."""
         model = self.model
@@ -1203,6 +1260,7 @@ class GraphPage(QWidget):
                 self._doors[node].setPos(x, y)
                 if node in self._labels:
                     self._labels[node].setPos(x, y)
+        self._place_player()
         if links:
             for link in self._links:
                 if link.node_a in moved or link.node_b in moved:
@@ -1481,7 +1539,7 @@ class GraphPage(QWidget):
         if self._rubber is None:
             self._rubber = QGraphicsLineItem()
             self._rubber.setPen(QPen(QColor(DOOR_SELECTED), 2, Qt.PenStyle.DashLine))
-            self._rubber.setZValue(4)
+            self._rubber.setZValue(Z_RUBBER)
             self._rubber.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
             self.scene.addItem(self._rubber)
         self._rubber.setLine(start[0], start[1], scene_pos.x(), scene_pos.y())
@@ -1774,7 +1832,7 @@ class GraphPage(QWidget):
         for changed in {previous, node}:
             if changed in self._rooms:
                 self._rooms[changed].update()
-                self._doors[changed].update()
+        self._place_player()
         if previous != node and self.top.settings["follow_player"] and node in model.pos:
             # Follow player: recentre when the room is not fully visible
             cx, cy, zoom = self.view.camera()
@@ -1793,4 +1851,4 @@ class GraphPage(QWidget):
             model.clear_player()
             if node in self._rooms:
                 self._rooms[node].update()
-                self._doors[node].update()
+            self._place_player()
