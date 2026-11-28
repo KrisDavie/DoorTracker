@@ -46,15 +46,10 @@ def add_manual_drop(source, source_eg_tile, dest_eg_tile, dest_region=None):
         print(f"WARNING: {dest} not in door_coordinates")
 
 
-# A passage that goes out by a door is that door here, so what is marked on the door goes for the passage. The
-# ones the randomizer ties to a door (the door's dependents, in Doors.py): across Ice Palace's push block room, and
-# out of Mire's falling bridge room once the bridge has fallen
+# A passage the randomizer ties to a door (one of the door's dependents, in Doors.py) is that door here, so what is
+# marked on the door goes for the passage: across Ice Palace's push block room, and out of Mire's falling bridge
+# room once the bridge has fallen
 door_fix_map = {passage.name: door.name for door in doors_and_portals()[0] for passage in door.dependents}
-# and two across the push block room that it has as passages of their own
-door_fix_map |= {
-    "Ice Cross Bottom Push Block Left": "Ice Cross Left WS",
-    "Ice Cross Right Push Block Top": "Ice Cross Top NE",
-}
 
 # Doors only the tracker has, where a drop into a dungeon from outside lands: region -> door
 DROP_ENTRANCES = {
