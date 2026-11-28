@@ -213,8 +213,8 @@ def test_a_bomb_or_dash_mark_is_for_its_own_side_of_the_door():
     assert model.door_state(past) is DoorState.OPEN
 
 
-def test_the_way_across_the_falling_bridge_takes_what_its_door_does():
-    # The randomizer has the passage go out by the door, and take what the door's kind takes
+def test_a_mark_on_a_door_goes_for_the_passage_the_randomizer_has_go_out_by_it():
+    # Out of Mire's falling bridge room by its south west door, from where the room is come in to by its west one
     model = new_model("Misery_Mire")
     model.add_tile(DOORS["Mire Falling Bridge WS"].tile, has_been_lit=True)
     model.add_lobby_door("Mire Falling Bridge W", "Misery_Mire")
@@ -224,6 +224,8 @@ def test_the_way_across_the_falling_bridge_takes_what_its_door_does():
     assert model.door_state("Mire Lone Shooter WS") is DoorState.BLOCKED
     model.set_items(frozenset({"Bombs"}))
     assert model.door_state("Mire Lone Shooter WS") is DoorState.OPEN
+    model.annotate("Mire Falling Bridge WS", "Trap Door", [])
+    assert model.door_state("Mire Lone Shooter WS") is DoorState.BLOCKED
 
 
 def test_the_way_past_ganons_towers_middle_boss_takes_the_cape_when_it_is_trinexx():

@@ -42,7 +42,6 @@ from gui.Doors.rules import (
     events,
     open_trap_doors,
     passage_rules,
-    passages_out_by,
     seeded_rules,
 )
 from gui.Doors.rooms import (
@@ -1782,16 +1781,13 @@ class GraphModel:
         door is no way out, but for the ones that are one in the randomizer."""
         found = {way: combine("all", [rule for condition, rule in rules.items() if self._seed_has(condition)]) for way, rules in seeded_rules.items()}
         for door, icon in self.special_doors.items():
-            ways = [door]
             if icon in DOOR_KINDS:
                 rule = door_kind_rules[DOOR_KINDS[icon]]
-                ways += passages_out_by.get(door, [])
             elif icon == "Trap Door" and door not in open_trap_doors:
                 rule = False
             else:
                 continue
-            for way in ways:
-                found[way] = combine("all", [found.get(way, True), rule])
+            found[door] = combine("all", [found.get(door, True), rule])
         return found
 
     def _kill_ways(self) -> dict[str, str]:

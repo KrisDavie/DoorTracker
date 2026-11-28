@@ -2,7 +2,7 @@ from collections import defaultdict
 from typing import List, Tuple, Dict, TypedDict
 
 from data.worlds_data import World
-from gui.Doors.randomizer import dungeon_regions
+from gui.Doors.randomizer import doors_and_portals, dungeon_regions
 
 # The randomizer's tables of what leads where. Each is a list of (door or passage, the door or region it leads to).
 # After gui.Doors.randomizer, which makes the randomizer importable
@@ -46,15 +46,14 @@ def add_manual_drop(source, source_eg_tile, dest_eg_tile, dest_region=None):
         print(f"WARNING: {dest} not in door_coordinates")
 
 
-# We use this to rename logical connectors to their actual, physical door
-door_fix_map = {
-    "Ice Cross Left Push Block": "Ice Cross Bottom SE",
+# A passage that goes out by a door is that door here, so what is marked on the door goes for the passage. The
+# ones the randomizer ties to a door (the door's dependents, in Doors.py): across Ice Palace's push block room, and
+# out of Mire's falling bridge room once the bridge has fallen
+door_fix_map = {passage.name: door.name for door in doors_and_portals()[0] for passage in door.dependents}
+# and two across the push block room that it has as passages of their own
+door_fix_map |= {
     "Ice Cross Bottom Push Block Left": "Ice Cross Left WS",
-    "Ice Cross Bottom Push Block Right": "Ice Cross Right ES",
     "Ice Cross Right Push Block Top": "Ice Cross Top NE",
-    "Ice Cross Right Push Block Bottom": "Ice Cross Bottom SE",
-    "Ice Cross Top Push Block Bottom": "Ice Cross Bottom SE",
-    "Ice Cross Top Push Block Right": "Ice Cross Right ES",
 }
 
 # Doors only the tracker has, where a drop into a dungeon from outside lands: region -> door
