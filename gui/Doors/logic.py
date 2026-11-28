@@ -24,7 +24,8 @@ ITEMS_LENGTH = PROGRESS_AT + 1 - ITEMS_AT
 # then on, and a seed that is not standard starts with it there (init_open_mode_sram in Rom.py)
 ZELDA_DELIVERED = "Zelda Delivered"
 # Not an item: the randomizer's name for the dam's lever having been pulled. The game marks it in the save data of
-# the room the swamp's palace is come in by, as the water in that room
+# the first room of the swamp's palace in the original game, as the water in that room, wherever a seed has the
+# way in lead
 OPEN_FLOODGATE = "Open Floodgate"
 FLOODGATE_AT, FLOODGATE_BIT = 0x051, 0x01
 # Not an item: held in a seed with the dam and the way in to the swamp's palace where they were, which is one the

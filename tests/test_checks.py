@@ -7,7 +7,7 @@ from data.doors_data import regions_to_doors
 from data.doors_sprite_data import REACHABLE
 from gui.Doors.checks import checks
 from gui.Doors.graph_model import CHECKS_BY_TILE, CheckState, DoorState
-from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, NO_SWORDS, ORANGE, READABLE, SWAMP_IN_PLACE, SWORD, holds, items_held, settings_held, with_hearts
+from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, NO_SWORDS, ORANGE, READABLE, SWORD, holds, items_held, with_hearts
 from gui.Doors.rooms import DOORS, SPLIT, Node
 from gui.Doors.rules import check_regions, check_rules, passage_rules, seeded_rules
 from gui.qt.style import BLOCKED, DOOR_OPEN
@@ -200,25 +200,7 @@ def test_a_door_marked_as_a_bomb_or_dash_door_takes_what_opens_one():
             assert model.door_state(door) is DoorState.OPEN, (mark, items)
 
 
-def test_a_bomb_or_dash_door_inside_a_supertile_is_one_from_both_sides():
-    marked, other, past = "Eastern Lobby Bridge S", "Eastern Lobby N", "Eastern Lobby Bridge N"
-    model = new_model("Eastern_Palace")
-    model.add_tile(DOORS[marked].tile, has_been_lit=True)
-    model.add_lobby_door("Eastern Lobby S", "Eastern_Palace")
-    model.annotate(marked, "Bomb Door", [])
-    assert model.marks()[other] == "Bomb Door"
-    model.set_items(frozenset())
-    assert model.door_state(past) is DoorState.BLOCKED
-    model.set_items(frozenset({"Bombs"}))
-    assert model.door_state(past) is DoorState.OPEN
-    # Taking the icon off either side takes it off the door
-    model.remove_annotation(other)
-    assert marked not in model.marks()
-    model.set_items(frozenset())
-    assert model.door_state(past) is DoorState.OPEN
-
-
-def test_a_bomb_or_dash_door_between_supertiles_is_one_from_its_own_side():
+def test_a_bomb_or_dash_mark_is_for_its_own_side_of_the_door():
     # A seed can make one side a bomb door and leave the other as it was
     marked, other, past = "Eastern Cannonball N", "Eastern Darkness S", "Eastern Cannonball S"
     model = new_model("Eastern_Palace")
@@ -227,7 +209,6 @@ def test_a_bomb_or_dash_door_between_supertiles_is_one_from_its_own_side():
     model.add_lobby_door("Eastern Darkness NE", "Eastern_Palace")
     model.add_link(marked, other)
     model.annotate(marked, "Bomb Door", [])
-    assert other not in model.marks()
     model.set_items(frozenset())
     assert model.door_state(past) is DoorState.OPEN
 
@@ -274,11 +255,6 @@ def test_a_swordless_seed_takes_its_own_rules():
     # Its rule for a door the seed has made a trap door is in place of the usual one too
     assert holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], items_held(bytes(save)) | {"Bombos"})
     assert not holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], frozenset({"Bombos"}))
-
-
-def test_the_rom_says_whether_the_dam_or_the_way_in_to_the_swamps_palace_is_moved():
-    assert settings_held(b"\x00") == {SWAMP_IN_PLACE}
-    assert settings_held(b"\x01") == frozenset()
 
 
 def test_the_chests_past_the_gap_in_the_dms_room_take_the_hookshot():

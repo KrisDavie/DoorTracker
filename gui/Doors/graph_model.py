@@ -71,8 +71,6 @@ from gui.Doors.rooms import (
 
 EVENTS = frozenset(events)  # what a rule can ask for that is done somewhere, not picked up
 DOOR_KINDS = {"Bomb Door": "Bombable", "Dash Door": "Dashable"}  # a door's mark -> the randomizer's kind of door
-# Door inside a supertile -> the door on the other side of it
-ACROSS = {a: b for pair in interior_doors for a, b in (pair, pair[::-1])}
 CHECKS_BY_TILE: dict[Tile, list[str]] = defaultdict(list)
 for _name, _check in checks.items():
     CHECKS_BY_TILE[_check["tile"]].append(_name)
@@ -675,27 +673,8 @@ class GraphModel:
         if door == "Sanctuary Mirror Route":
             return
         self.lobby_doors = [x for x in self.lobby_doors if x.door != door]
-        across = ACROSS.get(door)
-        if door not in self.special_doors and across is not None and self.special_doors.get(across) in DOOR_KINDS:
-            door = across  # a bomb or dash door's icon, from the mark across from it
         self.special_doors.pop(door, None)
         self.update()
-
-    def door_kinds(self) -> dict[str, str]:
-        """Door -> its mark as a bomb or dash door. The two sides of a door inside a supertile are one door to the
-        randomizer, so the door across from a marked one is one too. Between supertiles a seed can make one side
-        a bomb or dash door and not the other, so there a mark is for its own side."""
-        found = {}
-        for door, icon in self.special_doors.items():
-            if icon in DOOR_KINDS:
-                found[door] = icon
-                if door in ACROSS:
-                    found.setdefault(ACROSS[door], icon)
-        return found
-
-    def marks(self) -> dict[str, str]:
-        """Door -> the icon on it: its own, or else the one of the bomb or dash door it is the other side of."""
-        return self.door_kinds() | self.special_doors
 
     # ------------------------------------------------------- auto tracking entry
 
@@ -1802,8 +1781,7 @@ class GraphModel:
         depend on the seed, where the map says they hold, and what the door's mark takes. A door marked as a trap
         door is no way out, but for the ones that are one in the randomizer."""
         found = {way: combine("all", [rule for condition, rule in rules.items() if self._seed_has(condition)]) for way, rules in seeded_rules.items()}
-        # A bomb or dash door is one whatever else is marked on it
-        for door, icon in (self.special_doors | self.door_kinds()).items():
+        for door, icon in self.special_doors.items():
             ways = [door]
             if icon in DOOR_KINDS:
                 rule = door_kind_rules[DOOR_KINDS[icon]]

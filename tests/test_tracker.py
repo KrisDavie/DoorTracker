@@ -74,13 +74,14 @@ class PlaybackOver(grpc.aio.AioRpcError):
         pass
 
 
-def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None):
+def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, swamp_patch=0):
     """Feed the readings to the real loop. Returns the map's state as it was before each labelled reading, and at the end.
 
     collected: (table, room, mask) flags the game has set, for the tracker's reads of what has been collected.
     equipment: {address in save data: byte} for the items held.
     rom: what the ROM holds of the seed's map, as support.a_rom gives it.
     sprite: what the ROM holds of the player's sprite, by name in link_sprite.READS. All zeros for what is not given.
+    swamp_patch: the ROM's byte for whether the dam or the way in to the swamp's palace is moved.
     during_check_read: called while the tracker waits for its read of what has been collected.
     """
     model = window.pages[TAB].model
@@ -91,6 +92,7 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
         tables[table][room * 2 : room * 2 + 2] = word.to_bytes(2, "little")
     for address, value in (equipment or {}).items():
         tables["items"][address - ITEMS_AT] = value
+    tables["swamp_patch"][0] = swamp_patch
 
     def state():
         return {
@@ -257,6 +259,10 @@ def test_the_items_the_game_holds_reach_every_tab(window, app, monkeypatch):
     play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2})
     for page in window.pages.values():
         assert page.model.items == {"Hammer", "Power Glove", "Titans Mitts", "swamp in place"}
+    # and then that one of them is
+    play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2}, swamp_patch=1)
+    for page in window.pages.values():
+        assert page.model.items == {"Hammer", "Power Glove", "Titans Mitts"}
 
 
 def test_the_floodgate_is_open_while_the_game_has_water_in_the_swamps_first_room(window, app, monkeypatch):
