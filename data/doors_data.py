@@ -17,7 +17,6 @@ from ALttPDoorRandomizer.DoorShuffle import (  # noqa: E402, F401
     open_edges,
     spiral_staircases,
     straight_staircases,
-    vanilla_logical_connections,
 )
 
 
@@ -46,10 +45,9 @@ def add_manual_drop(source, source_eg_tile, dest_eg_tile, dest_region=None):
         print(f"WARNING: {dest} not in door_coordinates")
 
 
-# A passage the randomizer ties to a door (one of the door's dependents, in Doors.py) is that door here, so what is
-# marked on the door goes for the passage: across Ice Palace's push block room, and out of Mire's falling bridge
-# room once the bridge has fallen
-door_fix_map = {passage.name: door.name for door in doors_and_portals()[0] for passage in door.dependents}
+# Logical passage -> the physical door it exits through. These are the randomizer's dependent doors and their
+# controllers (controller_door in Doors.py): five in Ice Palace's push block room, one in Mire's falling bridge room
+out_by_door = {passage.name: door.name for door in doors_and_portals()[0] for passage in door.dependents}
 
 # Doors only the tracker has, where a drop into a dungeon from outside lands: region -> door
 DROP_ENTRANCES = {
@@ -63,7 +61,9 @@ DROP_ENTRANCES = {
 
 def _read_regions() -> dict[str, list[str]]:
     """Each of the randomizer's dungeon regions' ways out, and the tracker's own doors."""
-    regions = {region.name: [door_fix_map.get(way.name, way.name) for way in region.exits] for region in dungeon_regions()}
+    regions = {region.name: [way.name for way in region.exits] for region in dungeon_regions()}
+    ways = [way for names in regions.values() for way in names]
+    assert len(ways) == len(set(ways))  # exit names are unique across regions
     for region, door in DROP_ENTRANCES.items():
         regions[region].append(door)
     return regions
@@ -7174,16 +7174,11 @@ dungeon_abv_to_name = {
     'GT': 'Ganons_Tower',
 }
 
-doors_to_regions = {}
-# Some doors are in multiple regions
-for region, doors in regions_to_doors.items():
-    for door in doors:
-        if door not in doors_to_regions:
-            doors_to_regions[door] = region
-        elif type(doors_to_regions[door]) == list:
-            doors_to_regions[door].append(region)
-        else:
-            doors_to_regions[door] = [doors_to_regions[door], region]
+# Inverse of regions_to_doors: exit name -> its region. "Sewer Drop" is in two regions: it is a randomizer exit of
+# the region "Sewer Drop" and a tracker door in "Sewers Rat Path". The tracker door's region is used, so entering
+# by that door starts the player in Sewers Rat Path
+doors_to_regions: dict[str, str] = {door: region for region, doors in regions_to_doors.items() for door in doors}
+doors_to_regions |= {door: region for region, door in DROP_ENTRANCES.items()}
 
 
 def dungeon_from_door(door):

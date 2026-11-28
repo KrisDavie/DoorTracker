@@ -213,6 +213,24 @@ def test_a_bomb_or_dash_mark_is_for_its_own_side_of_the_door():
     assert model.door_state(past) is DoorState.OPEN
 
 
+def test_a_door_another_region_can_go_out_by_is_come_in_by_to_its_own_region():
+    # Ice Palace's push block room: its east door is a way out of the bottom arm, and comes in to the right one,
+    # which does not lead to the left arm or the stairs past it
+    model = new_model("Ice_Palace")
+    model.add_tile(DOORS["Ice Cross Bottom SE"].tile, has_been_lit=True)
+    model.add_lobby_door("Ice Cross Right ES", "Ice_Palace")
+    model.set_items(frozenset())
+    assert model.door_state("Ice Cross Bottom SE") is DoorState.OPEN
+    assert model.door_state("Ice Floor Switch Up Stairs") is DoorState.UNROUTED
+    # and from the left arm, come in to by those stairs, the south door is a way out and the east one is not
+    model = new_model("Ice_Palace")
+    model.add_tile(DOORS["Ice Cross Bottom SE"].tile, has_been_lit=True)
+    model.add_lobby_door("Ice Floor Switch Up Stairs", "Ice_Palace")
+    model.set_items(frozenset())
+    assert model.door_state("Ice Cross Bottom SE") is DoorState.OPEN
+    assert model.door_state("Ice Cross Right ES") is DoorState.UNROUTED
+
+
 def test_a_mark_on_a_door_goes_for_the_passage_the_randomizer_has_go_out_by_it():
     # Out of Mire's falling bridge room by its south west door, from where the room is come in to by its west one
     model = new_model("Misery_Mire")

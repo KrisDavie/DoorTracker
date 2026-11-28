@@ -17,7 +17,6 @@ from data.doors_data import (
     interior_doors,
     logical_connections,
     regions_to_doors,
-    vanilla_logical_connections,
 )
 from data.room_bounds import room_bounds
 
@@ -95,8 +94,7 @@ def _read_doors() -> dict[str, Door]:
     for tile, entries in door_coordinates.items():
         for entry in entries:
             name = entry["name"]
-            found = doors_to_regions.get(name)
-            regions = () if found is None else tuple(found) if isinstance(found, list) else (found,)
+            regions = (doors_to_regions[name],) if name in doors_to_regions else ()
             doors[name] = Door(tile, entry["x"] / 512, entry["y"] / 512, doors_data[name][1], regions)
     return doors
 
@@ -144,7 +142,7 @@ MANUAL_DROPS = {
 }
 
 DEFAULT_DOORS = {}
-for _door_set in [logical_connections, interior_doors, falldown_pits, dungeon_warps, vanilla_logical_connections]:
+for _door_set in [logical_connections, interior_doors, falldown_pits, dungeon_warps]:
     DEFAULT_DOORS.update(_door_set)
 DEFAULT_DOORS.update(MANUAL_DROPS)
 # Keys of DEFAULT_DOORS that cannot be gone back through: holes, warps and drops
@@ -350,7 +348,7 @@ def _build_parts() -> dict[Tile, list[list[str]]]:
         neighbours.setdefault(a, set()).add(b)
         neighbours.setdefault(b, set()).add(a)
 
-    for exit_name, region in list(logical_connections) + list(vanilla_logical_connections):
+    for exit_name, region in logical_connections:
         if region in regions_to_doors:
             for start in home.get(exit_name, []):
                 connect(start, region)
