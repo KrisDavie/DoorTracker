@@ -6271,12 +6271,6 @@ for tile, doors in door_coordinates.items():
     dungeon = str(doors[0]["name"]).split(" ")[0]
     dungeon_tiles[dungeon].append(tile)
 
-door_coordinates_key = {
-    door_data["name"]: (eg_tuple, list_pos)
-    for eg_tuple, door_datas in door_coordinates.items()
-    for list_pos, door_data in enumerate(door_datas)
-}
-
 #  First make a list of each EG tile and 1 use
 eg_tile_multiuse = {tile: 1 for tile in door_coordinates.keys()}
 
@@ -7180,10 +7174,6 @@ dungeon_abv_to_name = {
 doors_to_regions: dict[str, str] = {door: region for region, doors in regions_to_doors.items() for door in doors}
 doors_to_regions |= {door: region for region, door in DROP_ENTRANCES.items()}
 
-
-def dungeon_from_door(door):
-    dungeon = door.split(' ')[0]
-    return dungeon_abv_to_name[dungeon]
 
 # To add a manual entry, like a drop, it has to be added in all three structure
 add_manual_drop("Ice Bomb Drop Hole", 0x1E, 0x3E)

@@ -60,8 +60,7 @@ def parse_doors(door_data):
             linked_door_tile = f"{int(doors_data[linked_door][0]) % 16}__{int(doors_data[linked_door][0]) // 16}"
             doors[dungeon_name]["tiles"][door_tile] = True
             doors[dungeon_name]["tiles"][linked_door_tile] = True
-            for i in [doors_to_regions[door], doors_to_regions[linked_door]]:
-                regions_seen[dungeon_name] += i if type(i) == list else [i]
+            regions_seen[dungeon_name] += [doors_to_regions[door], doors_to_regions[linked_door]]
         if mode == "lobbies":
             lobby, door = line.split(": ")
             doors["lobbies"][lobby.strip()] = door.strip()
