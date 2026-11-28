@@ -9,7 +9,7 @@ from data.doors_sprite_data import REACHABLE, dungeon_lobbies
 from gui.Doors import kill_rooms
 from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, CheckState, DoorState
 from gui.Doors.kill_rooms import KILL_ROOMS, NA, PICKS, ROOMS_BY_TILE, clearing
-from gui.Doors.logic import holds
+from gui.Doors.logic import SWORDLESS, holds
 from gui.Doors.rules import boss_rules
 from support import At, model_leading_to, new_model
 
@@ -108,6 +108,14 @@ def test_a_boss_that_takes_more_magic_than_one_bar_takes_enough_magic():
     assert not holds(usual, frozenset({"Fire Rod", "Bottle"}))
     assert holds(usual, frozenset({"Fire Rod", "Bottle", "2 Bottles"}))
     assert holds(usual, frozenset({"Fire Rod", "Magic Upgrade (1/2)", "Magic Upgrade (1/4)"}))
+
+
+def test_bombos_melts_kholdstares_shell_with_a_sword_or_in_a_swordless_seed():
+    for rule in boss_rules["Kholdstare"]:
+        assert not holds(rule, frozenset({"Bombos", "Hammer"}))
+        assert holds(rule, frozenset({"Bombos", "Hammer", "Fighter Sword", "Master Sword"}))
+    usual, _on_ice = boss_rules["Kholdstare"]
+    assert holds(usual, frozenset({"Bombos", "Hammer", SWORDLESS}))
 
 
 def test_a_kill_rooms_way_out_takes_killing_the_enemies_it_has():

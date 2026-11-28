@@ -641,7 +641,8 @@ class DoorsItem(QGraphicsItem):
             if dot.door == page.selected_door:
                 fill, edge, radius, outline = DOOR_SELECTED, OUTLINE, DOOR_RADIUS + 1, 2
             if dot.door == page.hot_door:
-                fill, edge, radius, outline = PLAYER, OUTLINE, DOOR_RADIUS + 1, 2
+                # Under the mouse: same colours, drawn larger with a thicker outline
+                radius, outline = DOOR_RADIUS + 2, 2.5
             painter.setPen(QPen(QColor(edge), outline))
             painter.setBrush(QColor(fill))
             painter.drawEllipse(QPointF(dot.x, dot.y), radius, radius)

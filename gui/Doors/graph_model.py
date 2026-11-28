@@ -21,6 +21,7 @@ from data.doors_data import (
     dungeon_lobbies,
     interior_doors,
     mandatory_tiles,
+    out_by_door,
     regions_to_doors,
     simple_tiles,
 )
@@ -31,8 +32,19 @@ from gui.Doors.bosses import BOSS_ROOMS, beating
 from gui.Doors.checks import BIG_KEY_DROPS, Drop, checks
 from gui.Doors.kill_rooms import KILL_CHECKS, KILL_ROOMS, NA, ROOMS_BY_TILE, clearing
 from gui.Doors.layout import LINK_GAP, REPEL_RANGE, enclosing_circle
-from gui.Doors.logic import BIG_KEYS, EITHER, ORANGE, STARTING_ITEMS, Rule, holds
-from gui.Doors.rules import big_key_passages, check_regions, check_rules, crystals, events, passage_rules
+from gui.Doors.logic import BIG_KEYS, EITHER, ORANGE, STARTING_ITEMS, Rule, combine, holds
+from gui.Doors.rules import (
+    Condition,
+    big_key_passages,
+    check_regions,
+    check_rules,
+    crystals,
+    door_kind_rules,
+    events,
+    open_trap_doors,
+    passage_rules,
+    seeded_rules,
+)
 from gui.Doors.rooms import (
     DEFAULT_DOORS,
     DOORS,
@@ -57,12 +69,13 @@ from gui.Doors.rooms import (
     supertile,
 )
 
-# Geometry, in world units (canvas pixels at zoom 1.0)
 EVENTS = frozenset(events)  # what a rule can ask for that is done somewhere, not picked up
+DOOR_KINDS = {"Bomb Door": "Bombable", "Dash Door": "Dashable"}  # a door's mark -> the randomizer's kind of door
 CHECKS_BY_TILE: dict[Tile, list[str]] = defaultdict(list)
 for _name, _check in checks.items():
     CHECKS_BY_TILE[_check["tile"]].append(_name)
 
+# Geometry, in world units (canvas pixels at zoom 1.0)
 THUMB = 128  # supertile thumbnail edge
 CHECK_SIZE = 9.0  # side of a check's square, world units
 ENEMY_SIZE = 8.0  # side of one of a kill room's enemies, world units
@@ -194,7 +207,7 @@ def regions_at(name: str) -> list[str]:
     # is the region
     if found is None or (name in regions_to_doors and name not in DOORS):
         return [name]
-    regions = list(found) if isinstance(found, list) else [found]
+    regions = [found]
     if name in MANUAL_REGIONS_ADDED:
         regions.append(MANUAL_REGIONS_ADDED[name])
     return regions
@@ -569,8 +582,9 @@ class GraphModel:
             self.add_lobby_door(door, name)
         self.door_links = [Link(door, leads_to) for door, leads_to in links]
         # The ROM read says nothing of holes: they are taken to land where the original game's do
-        reached, _, _ = self._walk(self.lobby_door_names(), None, falls=True)
-        self.door_links = [link for link in self.door_links if any(region in reached for region in regions_at(link.door))]
+        reached, _, gone_out_by = self._walk(self.lobby_door_names(), None, falls=True)
+        # Keep a link if its door is an exit of a reached region, directly or through a dependent passage
+        self.door_links = [link for link in self.door_links if link.door in gone_out_by]
         self.special_doors.update(notes)
         self._sync_model()
         # A room with no doors is only fallen or warped into, so no link brings it onto the map
@@ -921,6 +935,9 @@ class GraphModel:
             adjacency[a].add(b)
             if both_ways or a not in ONE_WAY:
                 adjacency[b].add(a)
+        # A dependent passage exits through its controller door
+        for passage, door in out_by_door.items():
+            adjacency[passage].add(door)
         for link in self.door_links:
             adjacency[link.door].add(link.linked_door)
             if not self.decoupled():
@@ -940,10 +957,8 @@ class GraphModel:
                 if name in regions_to_doors:
                     for member in regions_to_doors[name]:
                         push(member)
-                regions = doors_to_regions.get(name)
-                if regions is not None:
-                    for region in regions if isinstance(regions, list) else [regions]:
-                        push(region)
+                if name in doors_to_regions:
+                    push(doors_to_regions[name])
                 if name in MANUAL_REGIONS_ADDED:
                     push(MANUAL_REGIONS_ADDED[name])
                 for other in adjacency.get(name, ()):
@@ -1009,13 +1024,13 @@ class GraphModel:
         queue: deque[str] = deque()
         # Way out of a boss room -> what going past the boss picked for the room takes
         beaten = {way: beating(tile, boss, self.dungeon_name) for tile, boss in self.bosses.items() if tile in BOSS_ROOMS for way in BOSS_ROOMS[tile].ways}
-        # A door marked as a big key door takes the big key of the dungeon it is in, as a big chest does, and so
-        # do the ways into the two cells. The mark is for its own side, as the randomizer has it: the door it is
-        # linked to is locked only if marked too
-        locked = big_key_passages | {door for door, icon in self.special_doors.items() if icon == "Big Key Door"}
+        # The exits into Zelda's cell and Blind's cell (big_key_passages) need this dungeon's big key
         big_key = BIG_KEYS[self.dungeon_name]
         # Way out of a kill room -> what killing its enemies takes
         killed = {way: self.kill_rule(room) for way, room in self._kill_ways().items()}
+        seeded, marked = self._seeded_rules(), self._mark_rules()
+        # Doors a Trap Door mark blocks: all but the ones in open_trap_doors, which the randomizer keeps passable
+        trapped = {door for door, icon in self.special_doors.items() if icon == "Trap Door" and door not in open_trap_doors}
 
         def arrive(name: str, down: int) -> None:
             for region in regions_at(name):
@@ -1032,18 +1047,28 @@ class GraphModel:
                 region = queue.popleft()
                 down = reached[region]
                 for way_out in regions_to_doors.get(region, ()):
+                    # A dependent passage exits through its controller door. It uses that door's link and the rules
+                    # the randomizer copies from a controller to its dependents: door kind and big key (bomb_rules
+                    # and the bk_doors loop in Rules.py). A trap on the controller does not block the dependent:
+                    # change_door_to_trap disconnects dependents only for a Normal controller, and both of those
+                    # are trap exceptions. Everything else is looked up by the passage's own name
+                    door = out_by_door.get(way_out, way_out)
                     # A way through a barrier takes its colour down, and leaves it down. The way back from hitting
                     # a crystal switch leaves whichever the player likes
                     barrier = crystals.get(way_out, 0)
                     rules = (
                         passage_rules.get(way_out, True),
+                        seeded.get(way_out, True),
+                        marked.get(door, True),
+                        way_out not in trapped,
                         beaten.get(way_out, True),
                         killed.get(way_out, True),
-                        big_key if way_out in locked else True,
+                        big_key if way_out in big_key_passages else True,
                     )
                     if items is None or ((not barrier or down & barrier) and all(holds(rule, held, reached) for rule in rules)):
-                        gone_out_by.add(way_out)
-                        for target in leads.get(way_out, ()):
+                        # The door is recorded too: door_state() reads this set to draw the door's dot
+                        gone_out_by.update((way_out, door))
+                        for target in leads.get(door, ()):
                             arrive(target, barrier or down)
             if items is None:
                 break
@@ -1747,11 +1772,44 @@ class GraphModel:
         need not be killed."""
         return clearing(room, tuple(kind or NA for kind in self.enemy_kinds(room)))
 
+    def _ways_in(self) -> set[str]:
+        """The doors the seed has made ways in to the dungeon, as the map has them."""
+        return {lobby.door for lobby in self.lobby_doors if lobby.lobby != REACHABLE}
+
+    def _seed_has(self, condition: Condition) -> bool:
+        """Whether the seed is one a rule that depends on it holds in, as the map has it."""
+        kind, *asked = condition
+        if kind == "trapped":
+            return self.special_doors.get(asked[0]) == "Trap Door"
+        if kind == "not entrance":
+            return asked[0] not in self._ways_in()
+        region, boss = asked
+        return any(self.bosses.get(DOORS[door].tile) == boss for door in regions_to_doors[region] if door in DOORS)
+
+    def _seeded_rules(self) -> dict[str, Rule]:
+        """Exit -> the randomizer's seed-dependent rules for it whose condition holds on this map (see _seed_has)."""
+        return {way: combine("all", [rule for condition, rule in rules.items() if self._seed_has(condition)]) for way, rules in seeded_rules.items()}
+
+    def _mark_rules(self) -> dict[str, Rule]:
+        """Door -> the rule its mark adds to exiting through it, for the marks that also apply to the door's
+        dependent passages.
+
+        Bomb Door and Dash Door use the randomizer's rule for that door kind. Big Key Door needs this dungeon's big
+        key. A mark applies to the marked door only, not to the door it is linked to. Trap Door is not here: it
+        blocks only the door's own exit (see _walk)."""
+        found: dict[str, Rule] = {}
+        for door, icon in self.special_doors.items():
+            if icon in DOOR_KINDS:
+                found[door] = door_kind_rules[DOOR_KINDS[icon]]
+            elif icon == "Big Key Door":
+                found[door] = BIG_KEYS[self.dungeon_name]
+        return found
+
     def _kill_ways(self) -> dict[str, str]:
         """Way out of a kill room that takes killing its enemies -> the room. Some of a room's doors take it only
         as trap doors, which a seed can make them: those once they are marked as one. A door the seed has made a
         way in to the dungeon takes none, as challenge_room_rules in Rules.py has it."""
-        ways_in = {lobby.door for lobby in self.lobby_doors if lobby.lobby != REACHABLE}
+        ways_in = self._ways_in()
         found = {}
         for name, room in KILL_ROOMS.items():
             traps = [way for way in room.trap_ways if self.special_doors.get(way) == "Trap Door"]
