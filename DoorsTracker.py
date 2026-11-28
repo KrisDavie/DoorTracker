@@ -6,7 +6,7 @@ import math
 import signal
 import sys
 import traceback
-from collections.abc import Container, Mapping
+from collections.abc import Container, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,7 @@ from data.doors_data import dungeon_lobbies, eg_tile_multiuse
 from data.vanilla_data import vanilla_layout_optimized
 from data.worlds_data import World, dungeon_worlds
 from gui import files
-from gui.Doors import link_sprite, rooms, seed_map
+from gui.Doors import link_sprite, rooms, seed_map, spoiler
 from gui.Doors.bosses import BOSSES
 from gui.Doors.checks import DROPS, Drop, checks
 from gui.Doors.kill_rooms import NA, PICKS
@@ -515,15 +515,18 @@ class MainWindow(QMainWindow):
     def seed_map_read(self, seed: seed_map.SeedMap) -> None:
         """The seed's own map, from the auto-tracker, which saw it was wanted. It is used and not kept: the tracker
         has it for as long as it is reading that game. Nothing of it is wanted after."""
-        rooms_for = self._rooms_for()
-        if rooms_for:
-            links = seed.links(self.settings["decoupled_doors"])
-            for page in rooms_for:
-                page.show_seed(links, {name: door for name, door in seed.entrances.items() if name in dungeon_lobbies[page.tab_world]})
+        self._show_rooms(self._rooms_for(), seed)
         # After the rooms, which may have put a boss room on the map
         for page in self._bosses_for():
             page.reveal_bosses(seed.bosses)
         self.cheat_wanted = False
+
+    def _show_rooms(self, pages: Iterable[GraphPage], seed: seed_map.SeedMap, marks: Mapping[str, str] | None = None) -> None:
+        """Show each page's dungeon as the seed made it. marks: door -> door type, from a spoiler log."""
+        links = seed.links(self.settings["decoupled_doors"])
+        for page in pages:
+            entrances = {name: door for name, door in seed.entrances.items() if name in dungeon_lobbies[page.tab_world]}
+            page.show_seed(links, entrances, marks)
 
     def _option_toggled(self, checked: bool) -> None:
         """A menu option or a toolbar box, named after its setting, was toggled."""
@@ -641,13 +644,15 @@ class MainWindow(QMainWindow):
             file, _ = QFileDialog.getOpenFileName(self, "Open Tracker Data", ".", "Yaml Files (*.yaml *.yml);;All Files (*)")
         if not file:
             return
+        spoiled = None
         with open(file, mode="r") as fh:
             try:
                 data: dict[str, Any] = yaml.safe_load(fh)
             except Exception:
-                from SpoilerToYaml import parse_dr_spoiler
-
-                data = parse_dr_spoiler(fh)
+                # Not a tracker file: a spoiler log. Every tab starts empty, then shows the log's map
+                fh.seek(0)
+                spoiled = spoiler.read(fh)
+                data = {name: {} for name in self.pages}
         seed = data.get("seed_hash")
         if seed is not None and self._game_seed is not None and seed != self._game_seed:
             # Left to the tracker, the map would be put away again at the next reading, for the game's own
@@ -666,6 +671,8 @@ class MainWindow(QMainWindow):
             # The map on screen is about to be replaced: its last changes go to its autosave first
             self._write_autosave()
         self.load_data(data)
+        if spoiled is not None:
+            self._show_rooms(self.pages.values(), *spoiled)
 
     def load_data(self, data: dict[str, Any]) -> None:
         """Show the map a tracker file holds."""
@@ -680,18 +687,6 @@ class MainWindow(QMainWindow):
         self.seed_hash, self.collected = seed_hash, collected
         self._forget_game(held)
         self._adopt_seed = False
-        # A spoiler lists lobbies apart from the dungeons: file each under the dungeon that owns it
-        for lobby, door in (data.pop("lobbies", None) or {}).items():
-            if not isinstance(door, str):
-                continue  # the parser's entry also has its empty default fields
-            if door not in rooms.DOORS:
-                door = door.rsplit(" (", 1)[0]
-            dungeon = next((d for d, world in dungeon_worlds.items() if lobby in dungeon_lobbies.get(world, ())), None)
-            if dungeon is None or door not in rooms.DOORS:
-                print(f"Spoiler lobby not recognised: {lobby}: {door}")
-                continue
-            data[dungeon].setdefault("lobby_doors", []).append({"door": door, "lobby": lobby})
-            data[dungeon].setdefault("special_doors", {})[door] = lobby
         for dungeon, dungeon_data in data.items():
             if dungeon in self.pages:
                 self.pages[dungeon].load_yaml(dungeon_data)

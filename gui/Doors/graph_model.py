@@ -9,7 +9,7 @@ Save format is compatible with the original grid tracker.
 import math
 import random
 from collections import defaultdict, deque
-from collections.abc import Container, Sequence
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from enum import Enum
 from typing import Any
@@ -566,11 +566,12 @@ class GraphModel:
         self.update()
         return True
 
-    def show_seed(self, links: list[tuple[str, str]], entrances: dict[str, str]) -> None:
+    def show_seed(self, links: list[tuple[str, str]], entrances: dict[str, str], marks: Mapping[str, str] | None = None) -> None:
         """This tab's dungeon as the seed made it, in place of the map that was there.
 
         links: the doors the seed joined, in every dungeon, as (door, the door it leads to).
         entrances: this dungeon's own, by name -> the door each comes in by.
+        marks: door -> door type, in every dungeon, from a spoiler log. The ones on this dungeon's doors are set.
         What can be walked to from the entrances is this dungeon: the links there are kept, and every room is lit.
         A boss room still on the map keeps its boss, and a kill room its enemies.
         """
@@ -586,6 +587,7 @@ class GraphModel:
         # Keep a link if its door is an exit of a reached region, directly or through a dependent passage
         self.door_links = [link for link in self.door_links if link.door in gone_out_by]
         self.special_doors.update(notes)
+        self.special_doors.update({door: icon for door, icon in (marks or {}).items() if doors_to_regions.get(door) in reached})
         self._sync_model()
         # A room with no doors is only fallen or warped into, so no link brings it onto the map
         for region, room in rooms.DOORLESS_ROOMS.items():

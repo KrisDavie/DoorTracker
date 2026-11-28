@@ -1689,8 +1689,6 @@ underworld_items = {
     }
 }
 
-supertile_overrides = []
-
 underworld_categories = {
     (2, 0): "Escape",
     (4, 0): "Turtle Rock",
