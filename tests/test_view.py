@@ -140,6 +140,15 @@ def test_the_player_is_drawn_over_a_rooms_counts_and_those_over_its_icons_and_do
     assert kinds[:4] == [PlayerItem, CountsItem, IconItem, DoorsItem]
 
 
+def test_the_player_marker_is_hidden_when_there_is_no_player(window, app):
+    page = page_with_map(window, app)
+    assert not page._player.isVisible()
+    page.auto_draw_player(256, 256, next(iter(page.model.tiles)))
+    assert page._player.isVisible()
+    page.clear_player()
+    assert not page._player.isVisible()
+
+
 def test_the_arrow_on_the_tab_of_the_players_dungeon_moves_no_tab(window, app):
     bar = window.tabs.tabBar()
 
