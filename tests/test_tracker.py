@@ -74,9 +74,11 @@ class PlaybackOver(grpc.aio.AioRpcError):
         pass
 
 
-def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, drop_checks=()):
+def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, drop_checks=(), outside_first=True):
     """Feed the readings to the real loop. Returns the map's state as it was before each labelled reading, and at the end.
 
+    outside_first: before the steps, the tracker reads the player outside a dungeon, so that the first room it reads
+        counts as walked into. Without it the session starts with the player inside.
     collected: (table, room, mask) flags the game has set, for the tracker's reads of what has been collected.
     drop_checks: (table, room, mask) for the pots and enemies the ROM says the seed made checks of.
     equipment: {address in save data: byte} for the items held.
@@ -86,6 +88,8 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
     """
     model = window.pages[TAB].model
     seen = {}
+    if outside_first:
+        steps = [(None, steps[0][1] | {"indoors": "00"}), *steps]
     tables = {name: bytearray(size) for name, (_, size) in sni_tracker.check_addresses.items()}
     for table, room, mask in collected:
         word = int.from_bytes(tables[table][room * 2 : room * 2 + 2], "little") | mask
@@ -141,7 +145,8 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
                 seen["end"] = state()
                 raise PlaybackOver()
             label, values = steps[self.served]
-            seen[label] = state()
+            if label is not None:
+                seen[label] = state()
             self.served += 1
             return Reply(responses=[Reply(data=bytes.fromhex(values[name])) for name in sni_tracker.mem_addresses])
 
@@ -150,7 +155,7 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
 
     async def session():
         try:
-            await sni_tracker._sni_session(window, argparse.Namespace(debug=False), None, False, None, {"in_dungeon": False})
+            await sni_tracker._sni_session(window, argparse.Namespace(debug=False), None, False, None)
         except PlaybackOver:
             pass
 
@@ -221,6 +226,18 @@ def test_the_stairs_inside_a_room_are_not_a_door_passed(window, app, monkeypatch
     assert model.player.node == model.real_rooms.node("Eastern Cannonball N")
 
 
+def test_no_entrance_is_added_when_tracking_starts_with_the_player_in_a_dungeon(window, app, monkeypatch):
+    tile, doors = supertile_with_doors_facing("So")
+    here = reading(tile, doors["So"]["x"], doors["So"]["y"])
+    # Read outside first, then at the door: the door is added as an entrance
+    seen = play(window, app, monkeypatch, [("one", here), ("two", here)])
+    assert seen["end"]["entrances"] == [doors["So"]["name"]]
+    window._clear_map()
+    # The session's first reading is at the door: the door the player came in by is unknown
+    seen = play(window, app, monkeypatch, [("one", here), ("two", here)], outside_first=False)
+    assert seen["end"]["entrances"] == [] and seen["end"]["player"] == tile
+
+
 def test_a_failed_try_is_a_lost_connection_until_sni_answers(window, app, monkeypatch):
     lost = []  # whether the connection was lost, at the start of each try
 
@@ -237,7 +254,7 @@ def test_a_failed_try_is_a_lost_connection_until_sni_answers(window, app, monkey
         patched.setattr(sni_tracker.grpc.aio, "insecure_channel", lambda address: Channel())
         patched.setattr(sni_tracker, "_sni_session", session)
         patched.setattr(sni_tracker, "RETRY_SECONDS", 0)
-        asyncio.run(sni_tracker.sni_probe(window, argparse.Namespace(port=0, debug=False), {"in_dungeon": False}))
+        asyncio.run(sni_tracker.sni_probe(window, argparse.Namespace(port=0, debug=False)))
     assert lost == [False, True] and window.lost
 
     # A session's first answer from SNI ends it
@@ -265,7 +282,7 @@ def test_the_window_is_told_when_the_device_it_listed_has_gone(window, monkeypat
 
     async def session():
         try:
-            await sni_tracker._sni_session(window, argparse.Namespace(debug=False), None, False, None, {"in_dungeon": False})
+            await sni_tracker._sni_session(window, argparse.Namespace(debug=False), None, False, None)
         except PlaybackOver:
             pass
 
@@ -292,7 +309,8 @@ def test_the_devices_are_listed_again_when_the_window_wants_them(window, app, mo
 def test_the_tracker_stops_when_the_window_says_to_disconnect(window, app, monkeypatch):
     monkeypatch.setattr(window, "seed_seen", lambda seed_hash: False)
     tile, door = door_facing("No")
-    seen = play(window, app, monkeypatch, [(f"reading {k}", reading(tile, door["x"], door["y"])) for k in range(3)])
+    steps = [(f"reading {k}", reading(tile, door["x"], door["y"])) for k in range(3)]
+    seen = play(window, app, monkeypatch, steps, outside_first=False)
 
     # It stopped at the first reading, before putting the player on the map
     assert list(seen) == ["reading 0"]

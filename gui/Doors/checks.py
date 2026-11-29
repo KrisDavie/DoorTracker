@@ -89,7 +89,7 @@ class Drop(NamedTuple):
     x: int  # in the supertile, 0..512
     y: int
     what: str  # what it is, as the randomizer names it: an enemy's kind, or "Pot" or "Large Block"
-    # The values of Pottery, or of Enemy Drops, that make it a check. None for a pot over a switch, which is a check
+    # The values of Pottery, or of Enemy Drops, that make it a check. Empty for a pot over a switch, which is a check
     # only with pots shuffled as well: the tracker has no setting for that, so only a game's own table says so
     modes: frozenset[str]
 

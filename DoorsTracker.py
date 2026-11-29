@@ -380,8 +380,6 @@ class MainWindow(QMainWindow):
         self._adopt_seed = False  # see new_map
         self.sni_task: asyncio.Task | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
-        # What the auto-tracker keeps from one run to the next: see sni_probe
-        self._seen = {"in_dungeon": False}
 
         eg_map = Path(__file__).parent / "data" / "maps" / "egmap.png"
         self.assets = Assets(Image.open(eg_map))
@@ -652,7 +650,7 @@ class MainWindow(QMainWindow):
 
     def load_file(self, file: str | None = None) -> bool:
         """Open a tracker file or a spoiler log, asking for the file if none is given. Returns whether a map was
-        loaded: False leaves the window as it was."""
+        loaded: False leaves the map as it was."""
         if file is None:
             file, _ = QFileDialog.getOpenFileName(self, "Open Tracker Data", ".", "Yaml Files (*.yaml *.yml);;All Files (*)")
         if not file:
@@ -696,23 +694,39 @@ class MainWindow(QMainWindow):
         if self._save_timer.isActive():
             # The map on screen is about to be replaced: its last changes go to its autosave first
             self._write_autosave()
-        self.load_data(data)
+        try:
+            self.load_data(data)
+        except Exception as error:
+            traceback.print_exc()
+            QMessageBox.warning(self, "File not opened", f"{file}\n\n{error!r}\n\nThe map has been left as it was.")
+            return False
         if spoiled is not None:
             self._show_rooms(self.pages.values(), *spoiled)
         return True
 
     def load_data(self, data: dict[str, Any]) -> None:
-        """Show the map a tracker file holds."""
+        """Show the map a tracker file holds. If any of it cannot be shown, the map that was on screen is put back
+        and the error is raised."""
+        before, adopt, cheat = self.tracker_data(), self._adopt_seed, self.cheat_wanted
+        try:
+            self._show_data(data)
+        except Exception:
+            self._show_data(before)
+            self._adopt_seed, self.cheat_wanted = adopt, cheat
+            raise
+
+    def _show_data(self, data: dict[str, Any]) -> None:
         if "Agahnims_Tower" in data:
             data["Castle_Tower"] = data.pop("Agahnims_Tower")
-        # All of these are read before any is kept: one that cannot be leaves the window as it was
         seed_hash = data.pop("seed_hash", None)
         collected = set(data.pop("collected", None) or [])
         # A file from before these were saved has neither
         items, keys = data.pop("items", None), data.pop("small_keys", None)
+        if items is not None and not isinstance(items, list):
+            raise ValueError(f"items: {items!r}")
         # The seed's settings the map was saved with. One the file does not have stays as it is, and so does one
         # this version does not know
-        seed = data.pop("seed", None) or {}
+        seed = data.pop("seed", {})
         if not isinstance(seed, dict):
             raise ValueError(f"seed: {seed!r}")
         seed = {name: value for name, value in seed.items() if name in seed_settings.DEFAULTS}
@@ -731,7 +745,7 @@ class MainWindow(QMainWindow):
         for dungeon, dungeon_data in data.items():
             if dungeon in self.pages:
                 self.pages[dungeon].load_yaml(dungeon_data)
-        # Last, once nothing can fail: a setting is also written to the settings file
+        # Last, once nothing can fail: a setting is also written to the settings file, which is not put back
         for name, value in seed.items():
             if self.settings[name] != value:
                 self.set_option(name, value)
@@ -1149,7 +1163,7 @@ class MainWindow(QMainWindow):
             self._pump.setInterval(10)
             self._pump.timeout.connect(self._pump_asyncio)
             self._pump.start()
-        self.sni_task = self.loop.create_task(sni_probe(self, self.args, self._seen, forced_autotrack=forced, device=device))
+        self.sni_task = self.loop.create_task(sni_probe(self, self.args, forced_autotrack=forced, device=device))
         self.lost = False
 
     def stop_tracking(self) -> None:

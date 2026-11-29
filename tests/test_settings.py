@@ -1,9 +1,9 @@
 """Options kept between launches."""
 
 import asyncio
-from types import SimpleNamespace
 
 import pytest
+import yaml
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
@@ -15,6 +15,7 @@ from gui.Doors.graph_model import DoorState
 from gui.Doors.logic import ZELDA_DELIVERED
 from gui.Doors.rooms import DOORS
 from gui.qt.settings_panel import OPTIONS
+from support import grow
 
 TAB = "Turtle_Rock"
 
@@ -139,16 +140,29 @@ def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them
     assert window.tracker_data()["seed"] == mine
 
 
-def test_a_map_that_cannot_be_loaded_leaves_the_seeds_settings_as_they_were(window):
-    before = dict(window.settings)
-    seed = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard"}
-    # One of its tabs cannot be read
+def test_a_map_that_cannot_be_loaded_leaves_the_one_on_screen_and_its_settings(window, tmp_path, monkeypatch):
+    # A map with something of everything a file holds
+    grow(window.pages[TAB].model, 3)
+    window.seed_hash = "aaaaaaaaaa"
+    window.set_collected("Turtle Rock - Compass Chest", True)
+    window.set_held(frozenset({"Hammer"}), {"Turtle Rock": 1})
+    map_before, settings_before = window.tracker_data(), dict(window.settings)
+
+    def another(**parts):
+        seed = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard"}
+        return {name: {} for name in window.pages} | {"seed_hash": "bbbbbbbbbb", "collected": [], "items": ["Bow"], "seed": seed} | parts
+
+    # Its last tab cannot be read, after the others have been shown
     with pytest.raises(AttributeError):
-        window.load_data({name: {} for name in window.pages} | {TAB: {"tiles": "garbage"}, "seed": seed})
-    # One of its settings has a value the setting cannot have
-    with pytest.raises(ValueError):
-        window.load_data({name: {} for name in window.pages} | {"seed": seed | {"pottery_mode": "some"}})
-    assert window.settings == before
+        window.load_data(another(**{list(window.pages)[-1]: {"tiles": "garbage"}}))
+    assert (window.tracker_data(), window.settings) == (map_before, settings_before)
+    # One of its settings has a value the setting cannot have. Opened as a file, that is said
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    file = tmp_path / "bad.yaml"
+    file.write_text(yaml.dump(another(seed={"pottery_mode": "some"})))
+    assert window.load_file(str(file)) is False and len(warnings) == 1
+    assert (window.tracker_data(), window.settings) == (map_before, settings_before)
 
 
 def test_a_map_from_before_the_seeds_settings_were_saved_has_them_out_of_its_items(window):
@@ -160,36 +174,27 @@ def test_a_map_from_before_the_seeds_settings_were_saved_has_them_out_of_its_ite
 
 @pytest.fixture
 def runs(window, monkeypatch):
-    """What each run of the auto-tracker was given: the device asked for, and what it keeps of the run before. A run
-    waits for ever, as one with no SNI to reach does."""
-    given = SimpleNamespace(devices=[], seen=[])
+    """The device each run of the auto-tracker was asked for. A run waits for ever, as one with no SNI to reach does."""
+    asked = []
 
     async def wait():
         await asyncio.Event().wait()
 
-    def probe(ui, args, seen, forced_autotrack=False, device=None):
-        given.devices.append(device)
-        given.seen.append(seen)
+    def probe(ui, args, forced_autotrack=False, device=None):
+        asked.append(device)
         return wait()
 
     monkeypatch.setattr(sni_tracker, "sni_probe", probe)
-    yield given
+    yield asked
     window.stop_tracking()
     window._pump_asyncio()  # the runs that were stopped end
-
-
-def test_a_run_of_the_tracker_knows_the_one_before_left_the_player_in_a_dungeon(window, runs):
-    window.start_tracking()
-    runs.seen[0]["in_dungeon"] = True  # as a run does at each reading
-    window.start_tracking()
-    assert runs.seen[1]["in_dungeon"]
 
 
 def test_the_auto_tracking_box_turns_tracking_on_and_off_and_shows_whether_it_is_on(window, runs):
     box = window.panels.boxes["tracking"]
     assert not box.isChecked()
     box.click()
-    assert runs.devices == [None] and window.sni_task is not None
+    assert runs == [None] and window.sni_task is not None
     box.click()
     assert window.sni_task is None
     # Tracking started or stopped by anything else shows in the box
@@ -207,9 +212,9 @@ def test_the_device_list_shows_the_one_in_use_and_picking_another_tracks_that_on
     assert not devices.isEnabled() and refresh.isEnabled()
     # Filling the list picks nothing
     window.set_devices(["fake://snes", "fake://other"], "fake://other")
-    assert devices.currentText() == "fake://other" and devices.isEnabled() and runs.devices == [None]
+    assert devices.currentText() == "fake://other" and devices.isEnabled() and runs == [None]
     QTest.keyClick(devices, Qt.Key.Key_Up)
-    assert runs.devices == [None, "fake://snes"]
+    assert runs == [None, "fake://snes"]
     # The refresh button has the tracker list them again
     refresh.click()
     assert window.devices_wanted

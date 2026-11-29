@@ -80,7 +80,7 @@ def test_what_is_held_is_saved_with_the_map(open_window, tmp_path, monkeypatch):
 
 def test_a_file_whose_items_cannot_be_read_leaves_the_map_its_seed(window):
     window.seed_seen("aaaaaaaaaa")
-    with pytest.raises(TypeError):
+    with pytest.raises(ValueError):
         window.load_data({"seed_hash": "bbbbbbbbbb", "collected": ["Eastern Palace - Compass Chest"], "items": 5})
     assert (window.seed_hash, window.collected) == ("aaaaaaaaaa", set())
 
