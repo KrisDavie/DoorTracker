@@ -11,7 +11,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QStyle, QVBoxLayout, QWidget
 
-from gui.Doors.checks import ENEMY_DROPS, POTTERY
+from gui.Doors.seed_settings import ENEMY_DROPS, ITEM_FUNCTIONALITY, MODES, POTTERY
 from gui.qt.items_panel import CORNER, PANEL_COLOUR, TEXT_COLOUR
 
 FAINT_COLOUR = "#8c8c96"  # headings, and the tab of a closed panel
@@ -57,9 +57,6 @@ class TickBox:
 Row = Option | Buttons | Dropdown | TickBox
 
 
-# The randomizer's values for its Mode setting, each with its name for it, and for Item Functionality
-MODES = (("open", "Open"), ("standard", "Standard"), ("inverted", "Inverted"))
-ITEM_FUNCTIONALITY = (("normal", "Normal"), ("hard", "Hard"), ("expert", "Expert"))
 # What pushes blocks apart: each room's outline, or one circle around each block
 REPULSION = (("rooms", "Rooms"), ("circles", "Circles"))
 SHOW_REPULSION_TIP = (

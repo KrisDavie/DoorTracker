@@ -218,10 +218,15 @@ class Game:
     was_dead: bool = False
 
 
-async def sni_probe(ui: TrackerUI, args: argparse.Namespace, forced_autotrack: bool = False, device: str | None = None) -> None:
-    """Run tracking, reconnecting on SNI/device errors."""
+async def sni_probe(
+    ui: TrackerUI, args: argparse.Namespace, seen: dict[str, bool], forced_autotrack: bool = False, device: str | None = None
+) -> None:
+    """Run tracking, reconnecting on SNI/device errors.
+
+    seen: {"in_dungeon": whether the player was in a dungeon at the last reading}. The caller keeps it from one run
+    to the next, so that a run started with the player in a dungeon does not take the first room as the way in.
+    """
     last_error = None
-    seen = {"in_dungeon": False}  # kept across reconnects
     while True:
         channel = grpc.aio.insecure_channel(f"localhost:{args.port}")
         try:

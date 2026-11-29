@@ -237,7 +237,7 @@ def test_a_failed_try_is_a_lost_connection_until_sni_answers(window, app, monkey
         patched.setattr(sni_tracker.grpc.aio, "insecure_channel", lambda address: Channel())
         patched.setattr(sni_tracker, "_sni_session", session)
         patched.setattr(sni_tracker, "RETRY_SECONDS", 0)
-        asyncio.run(sni_tracker.sni_probe(window, argparse.Namespace(port=0, debug=False)))
+        asyncio.run(sni_tracker.sni_probe(window, argparse.Namespace(port=0, debug=False), {"in_dungeon": False}))
     assert lost == [False, True] and window.lost
 
     # A session's first answer from SNI ends it
@@ -540,7 +540,8 @@ def test_a_rooms_pots_are_counted_down_as_they_are_emptied(window, app, monkeypa
     tile, door = door_facing("No")
     here = (tile, door["x"], door["y"])
     room = (12, 8)
-    pots = [drop for drop in DROPS[room] if drop.kind == "pot"]
+    # Not its pot over a switch, which no value of Pottery makes a check
+    pots = [drop for drop in DROPS[room] if drop.kind == "pot" and drop.modes]
     # With no game read, the pots that are checks go by the Seed panel's Pottery. The enemies are not counted: that
     # takes Enemy Drops
     assert window.drops_left(room) == []
@@ -557,13 +558,26 @@ def test_a_rooms_pots_are_counted_down_as_they_are_emptied(window, app, monkeypa
         drop_checks=[("pot", pot.room, pot.mask) for pot in chosen],
     )
     assert window.drops_left(room) == [pots[2]]
+    # Pottery is not what the counts go by now, and cannot be set
+    assert not window.panels.controls["pottery_mode"].isEnabled()
     # A pot emptied is collected like any check, so it is kept with the map and gone with it
     assert pots[0].name in window.tracker_data()["collected"]
     window._clear_map()
     assert window.drops_left(room) == chosen
     # Once the game is no longer read, it goes by Pottery again
     window.connected = False
-    assert window.drops_left(room) == pots
+    assert window.drops_left(room) == pots and window.panels.controls["pottery_mode"].isEnabled()
+
+
+def test_a_pot_over_a_switch_is_counted_only_when_the_games_table_has_it(window):
+    # No value of Pottery makes it a check: that takes pots being shuffled as well
+    tile, switch = next((tile, drop) for tile, drops in DROPS.items() for drop in drops if drop.kind == "pot" and not drop.modes)
+    window.set_option("pottery_mode", "lottery")
+    assert switch not in window.drops_left(tile)
+    tables = {name: bytearray(size) for name, (_, size) in seed_map.DROP_CHECK_READS.items()}
+    tables["pot"][switch.room * 2 : switch.room * 2 + 2] = switch.mask.to_bytes(2, "little")
+    window.drop_checks_read(tables)
+    assert window.drops_left(tile) == [switch]
 
 
 def test_a_compass_alone_puts_the_seeds_boss_in_a_boss_room_already_on_the_map(window, app, monkeypatch):

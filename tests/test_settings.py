@@ -1,6 +1,7 @@
 """Options kept between launches."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from PySide6.QtCore import Qt
@@ -138,29 +139,57 @@ def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them
     assert window.tracker_data()["seed"] == mine
 
 
+def test_a_map_that_cannot_be_loaded_leaves_the_seeds_settings_as_they_were(window):
+    before = dict(window.settings)
+    seed = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard"}
+    # One of its tabs cannot be read
+    with pytest.raises(AttributeError):
+        window.load_data({name: {} for name in window.pages} | {TAB: {"tiles": "garbage"}, "seed": seed})
+    # One of its settings has a value the setting cannot have
+    with pytest.raises(ValueError):
+        window.load_data({name: {} for name in window.pages} | {"seed": seed | {"pottery_mode": "some"}})
+    assert window.settings == before
+
+
+def test_a_map_from_before_the_seeds_settings_were_saved_has_them_out_of_its_items(window):
+    # Older versions kept a swordless seed, and a seed's swamp being where it was, among the items held
+    held = {"items": ["Hammer", "swordless", "swamp in place"], "small_keys": {}}
+    window.load_data({name: {} for name in window.pages} | held)
+    assert window.tracker_data()["items"] == ["Hammer"] and window.settings["swordless"]
+
+
 @pytest.fixture
 def runs(window, monkeypatch):
-    """The device each run of the auto-tracker was asked for. A run waits for ever, as one with no SNI to reach does."""
-    asked = []
+    """What each run of the auto-tracker was given: the device asked for, and what it keeps of the run before. A run
+    waits for ever, as one with no SNI to reach does."""
+    given = SimpleNamespace(devices=[], seen=[])
 
     async def wait():
         await asyncio.Event().wait()
 
-    def probe(ui, args, forced_autotrack=False, device=None):
-        asked.append(device)
+    def probe(ui, args, seen, forced_autotrack=False, device=None):
+        given.devices.append(device)
+        given.seen.append(seen)
         return wait()
 
     monkeypatch.setattr(sni_tracker, "sni_probe", probe)
-    yield asked
+    yield given
     window.stop_tracking()
     window._pump_asyncio()  # the runs that were stopped end
+
+
+def test_a_run_of_the_tracker_knows_the_one_before_left_the_player_in_a_dungeon(window, runs):
+    window.start_tracking()
+    runs.seen[0]["in_dungeon"] = True  # as a run does at each reading
+    window.start_tracking()
+    assert runs.seen[1]["in_dungeon"]
 
 
 def test_the_auto_tracking_box_turns_tracking_on_and_off_and_shows_whether_it_is_on(window, runs):
     box = window.panels.boxes["tracking"]
     assert not box.isChecked()
     box.click()
-    assert runs == [None] and window.sni_task is not None
+    assert runs.devices == [None] and window.sni_task is not None
     box.click()
     assert window.sni_task is None
     # Tracking started or stopped by anything else shows in the box
@@ -178,9 +207,9 @@ def test_the_device_list_shows_the_one_in_use_and_picking_another_tracks_that_on
     assert not devices.isEnabled() and refresh.isEnabled()
     # Filling the list picks nothing
     window.set_devices(["fake://snes", "fake://other"], "fake://other")
-    assert devices.currentText() == "fake://other" and devices.isEnabled() and runs == [None]
+    assert devices.currentText() == "fake://other" and devices.isEnabled() and runs.devices == [None]
     QTest.keyClick(devices, Qt.Key.Key_Up)
-    assert runs == [None, "fake://snes"]
+    assert runs.devices == [None, "fake://snes"]
     # The refresh button has the tracker list them again
     refresh.click()
     assert window.devices_wanted

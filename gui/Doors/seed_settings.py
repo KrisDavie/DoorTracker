@@ -10,16 +10,31 @@ from typing import Any
 
 from gui.Doors.logic import EXPERT_ITEMS, HARD_ITEMS, ITEMS_AT, NO_SWORDS, PROGRESS_AT, SWORD, SWORDLESS, ZELDA_DELIVERED
 
+# The randomizer's values for the settings that have more than two, each with its name for it
+MODES = (("open", "Open"), ("standard", "Standard"), ("inverted", "Inverted"))
+ITEM_FUNCTIONALITY = (("normal", "Normal"), ("hard", "Hard"), ("expert", "Expert"))
+# Reduced and Clustered make checks of some of the dungeon pots, picked for each seed: they go by the value for
+# every one
+POTTERY = (
+    ("none", "None"),
+    ("keys", "Keys"),
+    ("cave", "Cave"),
+    ("cavekeys", "Cave+Keys"),
+    ("dungeon", "Dungeon, Reduced, Clustered"),
+    ("nonempty", "Nonempty"),
+    ("lottery", "Lottery"),
+)
+ENEMY_DROPS = (("none", "None"), ("keys", "Keys"), ("underworld", "Underworld"))
 # Setting -> its value in a seed made with the randomizer's own defaults. Named after the randomizer's settings
 DEFAULTS: dict[str, Any] = {
-    "mode": "open",  # open, standard or inverted
+    "mode": "open",  # one of MODES
     "swordless": False,
-    "item_functionality": "normal",  # normal, hard or expert
+    "item_functionality": "normal",  # one of ITEM_FUNCTIONALITY
     "boss_shuffle": False,
     "enemy_shuffle": False,
     "decoupled_doors": False,
-    "pottery_mode": "none",  # one of checks.POTTERY
-    "enemy_drop_mode": "none",  # one of checks.ENEMY_DROPS
+    "pottery_mode": "none",  # one of POTTERY
+    "enemy_drop_mode": "none",  # one of ENEMY_DROPS
 }
 # What the tracker has no setting for, and so takes as the randomizer's default wherever it is asked: the bow's
 # mode, which in a retro seed has arrows to buy, and enemies' health, which a seed can shuffle

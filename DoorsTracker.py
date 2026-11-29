@@ -40,9 +40,9 @@ from gui.Doors.bosses import BOSSES
 from gui.Doors.checks import DROPS, Drop, checks
 from gui.Doors.kill_rooms import NA, PICKS
 from gui.Doors.layout import REPEL_RANGE
-from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, events_held, items_held, small_keys
+from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, SWORDLESS, events_held, items_held, small_keys
 from gui.qt.graph_page import Assets, GraphPage
-from gui.qt.settings_panel import OPTIONS, SettingsPanels, in_range
+from gui.qt.settings_panel import FAINT_COLOUR, OPTIONS, SettingsPanels, in_range
 from gui.qt.tab_rows import TabRows
 
 WINDOW_SIZES = {"small": (1064, 632), "medium": (1588, 888), "large": (2088, 1144)}
@@ -76,8 +76,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "dead_end_pull": 2.5,
     "repulsion": "rooms",
     "show_repulsion": False,
-    # The seed's settings, which the Seed panel shows. They are also kept with each map: these are what a new map
-    # starts with
+    # The seed's settings, which the Seed panel shows. They are also kept with each map, which brings its own when
+    # it is opened: these are what the window starts with
     **seed_settings.DEFAULTS,
     # The Tracking panel
     "map_reveals": False,
@@ -134,10 +134,13 @@ def read_autosave(file: Path) -> dict[str, Any]:
 COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
 # The items and small keys held on a new map
 NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS, {})
+# What older versions saved among the items held, and is not one: a swordless seed, and a seed with the swamp's dam
+# and palace where they were
+OLD_ITEMS = {SWORDLESS, "swamp in place"}
 TAB_ARROW = QSize(8, 10)  # the arrow on the tab of the dungeon the player is in
 # The light on the Tracking tab: auto-tracking is off, cannot reach SNI or the device, is waiting for a device, or is
 # reading one
-LIGHT_OFF, LIGHT_LOST, LIGHT_WAITING, LIGHT_READING = "#8c8c96", "#d04848", "#e0c040", "#40c060"
+LIGHT_OFF, LIGHT_LOST, LIGHT_WAITING, LIGHT_READING = FAINT_COLOUR, "#d04848", "#e0c040", "#40c060"
 # What the Help menu shows
 AI_DISCLOSURE = "<p>This tracker was written with Claude. Sorry about that.</p>"
 CREDITS = (
@@ -377,6 +380,8 @@ class MainWindow(QMainWindow):
         self._adopt_seed = False  # see new_map
         self.sni_task: asyncio.Task | None = None
         self.loop: asyncio.AbstractEventLoop | None = None
+        # What the auto-tracker keeps from one run to the next: see sni_probe
+        self._seen = {"in_dungeon": False}
 
         eg_map = Path(__file__).parent / "data" / "maps" / "egmap.png"
         self.assets = Assets(Image.open(eg_map))
@@ -414,10 +419,9 @@ class MainWindow(QMainWindow):
         # clicked, not toggled: only a tick made by hand
         self.tracking_box.clicked.connect(self._tracking_clicked)
         self.device_list = self.panels.dropdowns["device"]
-        self.device_list.setPlaceholderText("No Devices")
         # Only a pick made by hand: filling the list is not one
         self.device_list.activated.connect(self._device_picked)
-        self._show_tracking()
+        self.set_devices([], None)
         over = QGridLayout()
         over.addWidget(self.tabs, 0, 0)
         over.addWidget(self.panels, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
@@ -434,7 +438,8 @@ class MainWindow(QMainWindow):
         # The tab of the dungeon the player is in has an arrow. Every other tab has the arrow's space, so that no
         # tab moves when the arrow does
         self._tab_arrow, self._no_tab_arrow = tab_arrows(self.tab_bar.palette().color(QPalette.ColorRole.WindowText))
-        self.highlight_dungeon(None)
+        self._arrow_on: str | None = None  # the dungeon whose tab has it
+        self._show_tab_arrow()
         if self.settings["tab"] in self.pages:
             self.select_dungeon(self.settings["tab"])
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -475,7 +480,7 @@ class MainWindow(QMainWindow):
         self._show_tracking()
         if not connected:
             self._game_seed = None  # the next game read need not be the same one
-            self._game_drops = None
+            self._set_game_drops(None)
 
     @property
     def lost(self) -> bool:
@@ -705,18 +710,31 @@ class MainWindow(QMainWindow):
         collected = set(data.pop("collected", None) or [])
         # A file from before these were saved has neither
         items, keys = data.pop("items", None), data.pop("small_keys", None)
-        held = NOTHING_HELD if items is None else (frozenset(items), dict(keys or {}))
-        # The seed's settings the map was saved with. One the file does not have stays as it is
-        saved = data.pop("seed", None)
-        for name, value in (saved if isinstance(saved, dict) else {}).items():
-            if name in seed_settings.DEFAULTS and right_kind(name, value) and self.settings[name] != value:
-                self.set_option(name, value)
+        # The seed's settings the map was saved with. One the file does not have stays as it is, and so does one
+        # this version does not know
+        seed = data.pop("seed", None) or {}
+        if not isinstance(seed, dict):
+            raise ValueError(f"seed: {seed!r}")
+        seed = {name: value for name, value in seed.items() if name in seed_settings.DEFAULTS}
+        for name, value in seed.items():
+            if not right_kind(name, value):
+                raise ValueError(f"seed {name}: {value!r}")
+        if items is not None:
+            # A file from before the seed's settings were saved has two of them among the items held
+            if SWORDLESS in items:
+                seed.setdefault("swordless", True)
+            items = frozenset(items) - OLD_ITEMS
+        held = NOTHING_HELD if items is None else (items, dict(keys or {}))
         self.seed_hash, self.collected = seed_hash, collected
         self._forget_game(held)
         self._adopt_seed = False
         for dungeon, dungeon_data in data.items():
             if dungeon in self.pages:
                 self.pages[dungeon].load_yaml(dungeon_data)
+        # Last, once nothing can fail: a setting is also written to the settings file
+        for name, value in seed.items():
+            if self.settings[name] != value:
+                self.set_option(name, value)
 
     def save_file(self) -> None:
         file, _ = QFileDialog.getSaveFileName(self, "Save Tracker Data", ".", "Yaml Files (*.yaml *.yml);;All Files (*)")
@@ -977,7 +995,13 @@ class MainWindow(QMainWindow):
     def drop_checks_read(self, tables: Mapping[str, bytes]) -> None:
         """The game's tables of which pots and which enemies the seed made checks of, as the auto-tracker read them
         from its ROM: by name in seed_map.DROP_CHECK_READS. They are kept for as long as that game is read."""
-        self._game_drops = dict(tables)
+        self._set_game_drops(dict(tables))
+
+    def _set_game_drops(self, tables: dict[str, bytes] | None) -> None:
+        self._game_drops = tables
+        # The Seed panel's Pottery and Enemy Drops are not what the counts go by while a game's tables are
+        for name in COUNTED.values():
+            self.panels.controls[name].setEnabled(tables is None)
         for page in self.pages.values():
             page.scene.update()
 
@@ -1080,6 +1104,7 @@ class MainWindow(QMainWindow):
         self.device_list.addItems(uris)
         # None of them, if the one in use is no longer listed
         self.device_list.setCurrentIndex(self.device_list.findText(current or ""))
+        self.device_list.setPlaceholderText("" if uris else "No Devices")
         self._show_tracking()
 
     def race_rom_warning(self) -> None:
@@ -1101,7 +1126,13 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._force_tracking)
 
     def highlight_dungeon(self, name: str | None) -> None:
-        self.tab_bar.set_icons(TAB_ARROW, [self._tab_arrow if dungeon == name else self._no_tab_arrow for dungeon in self.pages])
+        # The auto-tracker says so on every reading in a dungeon
+        if name != self._arrow_on:
+            self._arrow_on = name
+            self._show_tab_arrow()
+
+    def _show_tab_arrow(self) -> None:
+        self.tab_bar.set_icons(TAB_ARROW, [self._tab_arrow if dungeon == self._arrow_on else self._no_tab_arrow for dungeon in self.pages])
 
     def select_dungeon(self, name: str) -> None:
         self.tab_bar.set_current(list(self.pages).index(name))
@@ -1118,7 +1149,7 @@ class MainWindow(QMainWindow):
             self._pump.setInterval(10)
             self._pump.timeout.connect(self._pump_asyncio)
             self._pump.start()
-        self.sni_task = self.loop.create_task(sni_probe(self, self.args, forced_autotrack=forced, device=device))
+        self.sni_task = self.loop.create_task(sni_probe(self, self.args, self._seen, forced_autotrack=forced, device=device))
         self.lost = False
 
     def stop_tracking(self) -> None:

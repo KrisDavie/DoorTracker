@@ -1,18 +1,24 @@
 """Checks drawn on the cards."""
 
+from types import SimpleNamespace
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 
 from data.doors_data import regions_to_doors
 from data.doors_sprite_data import REACHABLE
-from gui.Doors.checks import DROPS, POTTERY, checks
+from gui.Doors.checks import DROPS, checks
 from gui.Doors.graph_model import CHECKS_BY_TILE, CheckState, DoorState
 from gui.Doors import seed_settings
 from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, ORANGE, READABLE, holds, items_held, with_hearts
-from gui.Doors.rooms import DOORS, SPLIT, Node
+from gui.Doors.rooms import DOORS, SPLIT, SUPERTILES, Node, tile_of
 from gui.Doors.rules import check_regions, check_rules, passage_rules, seeded_rules
 from gui.qt.style import BLOCKED, DOOR_OPEN
 from support import At, model_leading_to, new_model
+
+# After the tracker's own modules, which make the randomizer importable
+from ALttPDoorRandomizer import MultiClient, PotShuffle  # noqa: E402
+from ALttPDoorRandomizer.BaseClasses import PotFlags, PotItem  # noqa: E402
 
 
 def test_every_check_is_drawn_on_exactly_one_part_of_its_supertile():
@@ -477,14 +483,37 @@ def test_without_bosses_shuffled_a_boss_room_has_its_own_boss_until_another_is_p
 
 
 def test_each_value_of_pottery_makes_checks_of_the_pots_the_randomizer_says():
+    def named(wanted):
+        """The randomizer's pots in the tracker's rooms that are wanted, by its name for each as a check."""
+        return {
+            f"{pot.room} {'Large Block' if pot.flags & PotFlags.Block else f'Pot #{place + 1}'}"
+            for room, in_room in PotShuffle.vanilla_pots.items()
+            if tile_of(room) in SUPERTILES
+            for place, pot in enumerate(in_room)
+            if wanted(pot)
+        }
+
+    def plain(pot):
+        return pot.item not in (PotItem.Key, PotItem.Hole, PotItem.Switch)
+
     pots = [drop for drops in DROPS.values() for drop in drops if drop.kind == "pot"]
-    by_value = {value: {pot.name for pot in pots if value in pot.modes} for value, _label in POTTERY}
+    by_value = {value: {pot.name for pot in pots if value in pot.modes} for value, _label in seed_settings.POTTERY}
     # None of these makes a check of a dungeon pot without a key, and the tracker has no caves
     assert by_value["none"] == by_value["keys"] == by_value["cave"] == by_value["cavekeys"] == set()
-    assert by_value["dungeon"] == by_value["lottery"] == {pot.name for pot in pots}
+    assert by_value["dungeon"] == by_value["lottery"] == named(plain)
     # Nonempty: the pots that hold something in the original game
-    assert set() < by_value["nonempty"] < by_value["dungeon"]
+    assert by_value["nonempty"] == named(lambda pot: plain(pot) and pot.item != PotItem.Nothing)
+    # A pot over a switch is a check only with pots shuffled as well: no value of Pottery alone makes it one
+    assert {pot.name for pot in pots if not pot.modes} == named(lambda pot: pot.item == PotItem.Switch)
     assert {enemy.modes for drops in DROPS.values() for enemy in drops if enemy.kind == "enemy"} == {frozenset({"underworld"})}
+
+
+def test_each_pots_and_enemys_bit_is_the_one_the_randomizers_client_reads():
+    MultiClient.init_lookups(SimpleNamespace())
+    theirs = {"pot": MultiClient.location_table_pot_items, "enemy": MultiClient.location_table_sprite_items}
+    for drops in DROPS.values():
+        for drop in drops:
+            assert theirs[drop.kind][drop.name] == (2 * drop.room, drop.mask), drop.name
 
 
 def test_a_check_the_map_does_not_lead_to_that_takes_an_item_not_held_is_both():

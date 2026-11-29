@@ -67,7 +67,7 @@ Start SNI and launch the tracker. The tracker will automatically connect to SNI 
 
 ### Options
 
-The `Seed` and `View` tabs at the top right corner of the map open the two settings panels: what they set is the same in every tab. The View panel's `Fit` and `Re-layout` act on the tab shown. The panels' settings, the menu options, the selected tab and the window's size and place are kept between launches, in `settings.yaml` beside the autosaves.
+The `Seed`, `View` and `Tracking` tabs at the top right corner of the map open the settings panels: what they set is the same in every tab. The View panel's `Fit` and `Re-layout` act on the tab shown. The panels' settings, the menu options, the selected tab and the window's size and place are kept between launches, in `settings.yaml` beside the autosaves.
 
 - Seed -> `Mode` - Open, Standard or Inverted. In Standard the items panel has Zelda, to click once she is delivered
 - Seed -> `Swordless` - Set from the game when auto-tracking
