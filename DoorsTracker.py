@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 from PIL import Image
-from PySide6.QtCore import QByteArray, QPoint, QPointF, QSize, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QByteArray, QPointF, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPalette, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
@@ -385,17 +385,20 @@ class MainWindow(QMainWindow):
         self.tab_bar = TabRows()
         self.tabs = QStackedWidget()
         self.tab_bar.current_changed.connect(self.tabs.setCurrentIndex)
-        central = self._central = QWidget()
+        central = QWidget()
         column = QVBoxLayout(central)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         column.addWidget(self._build_status_row())
         column.addWidget(self.tab_bar)
-        column.addWidget(self.tabs, 1)
-        self.setCentralWidget(central)
         # The Seed and View panels are over the top right corner of the map, in whichever tab is shown: what they
-        # set is the same in every tab
-        self.panels = SettingsPanels(central, self.settings, self.set_option, self._panel_pressed)
+        # set is the same in every tab. They share the pages' place in the layout, which keeps them in its corner
+        self.panels = SettingsPanels(self.settings, self.set_option, self._panel_pressed)
+        over = QGridLayout()
+        over.addWidget(self.tabs, 0, 0)
+        over.addWidget(self.panels, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        column.addLayout(over, 1)
+        self.setCentralWidget(central)
         self.pages: dict[str, GraphPage] = {}  # by dungeon, in tab order
         for dungeon, world in dungeon_worlds.items():
             if dungeon in ("Overworld", "Underworld"):
@@ -412,21 +415,6 @@ class MainWindow(QMainWindow):
             self.select_dungeon(self.settings["tab"])
         self.tabs.currentChanged.connect(self._tab_changed)
         self._build_menus()
-
-    def _place_panels(self) -> None:
-        """Keep the Seed and View panels at the top right corner of the map."""
-        page = self.current_page()
-        self.panels.place(page.mapTo(self._central, QPoint(page.width(), 0)))
-        self.panels.raise_()
-
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        # After the layout has given the tabs their new size
-        QTimer.singleShot(0, self._place_panels)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        QTimer.singleShot(0, self._place_panels)
 
     # -------------------------------------------------------------------- menus
 
@@ -485,7 +473,6 @@ class MainWindow(QMainWindow):
 
     def _tab_changed(self) -> None:
         self.set_setting("tab", self.current_dungeon())
-        self._place_panels()
 
     @property
     def connected(self) -> bool:

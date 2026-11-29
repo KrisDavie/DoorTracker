@@ -1,13 +1,13 @@
 """The Seed and View panels: the window's settings, over the top right corner of the map. Each has a tab that opens
 and closes it, and one is open at a time. There is one of each for the window, as the settings are the same in
-every dungeon's tab.
+every dungeon's tab. The window's layout keeps them in that corner.
 """
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
 
@@ -107,12 +107,12 @@ def in_range(option: Option, value: float) -> float:
 
 
 class SettingsPanels(QWidget):
-    def __init__(self, parent: QWidget, values: Mapping[str, Any], changed: Callable[[str, Any], None], pressed: Callable[[str], None]):
+    def __init__(self, values: Mapping[str, Any], changed: Callable[[str, Any], None], pressed: Callable[[str], None]):
         """values: each option's value to start with, by its name.
         changed(name, value): a control was used to change its option to this.
         pressed(name): a button was pressed.
         """
-        super().__init__(parent)
+        super().__init__()
         self.changed = changed
         self.pressed = pressed
         self.setStyleSheet(STYLE)
@@ -241,8 +241,7 @@ class SettingsPanels(QWidget):
         self.open(None if self.bodies[name].isVisibleTo(self) else name)
 
     def open(self, name: str | None) -> None:
-        """Open one panel and close the other, or close both. The top right corner stays where it is."""
-        corner = self.geometry().topRight()
+        """Open one panel and close the other, or close both. The layout this is in gives it its new size."""
         for panel, body in self.bodies.items():
             body.setVisible(panel == name)
             tab = self.tabs[panel]
@@ -250,12 +249,6 @@ class SettingsPanels(QWidget):
             # A style that goes by a property is only looked up again when asked
             tab.style().unpolish(tab)
             tab.style().polish(tab)
-        self.adjustSize()
-        self.place(corner + QPoint(1, 0))
-
-    def place(self, corner: QPoint) -> None:
-        """Put the top right corner here: the top right corner of the map."""
-        self.move(corner.x() - self.width(), corner.y())
 
     def show_value(self, name: str, value: Any) -> None:
         """Show an option's value, changed by something other than its control."""

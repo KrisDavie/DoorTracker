@@ -1,7 +1,7 @@
 """Options kept between launches."""
 
 import pytest
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
@@ -60,11 +60,15 @@ def test_each_panel_is_opened_by_its_tab_at_the_top_right_corner_of_the_map(wind
     at = page.mapTo(window, page.rect().topRight())
     app.processEvents()
     assert shown() == [] and corner() == at
+    # They are over the map, not under it
+    assert panels.isAncestorOf(window.childAt(at + QPoint(-5, 5)))
     for name, expected in (("Seed", ["Seed"]), ("View", ["View"]), ("View", [])):
         panels.tabs[name].click()
+        app.processEvents()
         assert shown() == expected and corner() == at
-    window.resize(window.width() - 100, window.height())
-    app.processEvents()
+    # The layout moves them with the map as it is resized: there is nothing to wait for
+    central = window.centralWidget()
+    central.resize(central.width() - 100, central.height())
     assert corner() == page.mapTo(window, page.rect().topRight()) != at
 
 
