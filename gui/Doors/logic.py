@@ -25,15 +25,16 @@ ITEMS_LENGTH = PROGRESS_AT + 1 - ITEMS_AT
 ZELDA_DELIVERED = "Zelda Delivered"
 # Not an item: the randomizer's name for the dam's lever having been pulled. The game marks it in the save data of
 # the first room of the swamp's palace in the original game, as the water in that room, wherever a seed has the
-# way in lead
+# way in lead. In a seed with the dam and the way in to the palace where they were, the game takes the mark away
+# again when the player walks to another screen outside. The randomizer asks for the mirror in such a seed, to
+# come in with the water still there; the tracker does not, as it goes by the mark as it is read
 OPEN_FLOODGATE = "Open Floodgate"
 FLOODGATE_AT, FLOODGATE_BIT = 0x051, 0x01
-# Not an item: held in a seed with the dam and the way in to the swamp's palace where they were, which is one the
-# randomizer has not set swamp_patch_required for. Its byte in the ROM is 1 where it has, and the game then leaves
-# the water's mark set. In a seed with them in place the game takes it away again when the player walks to another
-# screen outside
-SWAMP_IN_PLACE = "swamp in place"
-SWAMP_PATCH_AT = 0x18003D
+# The rest are not items either: each holds in a seed with one of the seed's settings, and is held along with the
+# items in such a seed (gui/Doors/seed_settings.py)
+SWORDLESS = "swordless"
+# Item Functionality is Hard, or Expert: a bottle fills less of the magic bar, and some items do less
+HARD_ITEMS, EXPERT_ITEMS = "hard items", "expert items"
 
 # What the randomizer gives a starting item by: item -> (address in save data, value) for an item with a slot of
 # its own, item -> (address, bit) for the big keys among others, and small key -> the addresses its count is kept
@@ -95,7 +96,6 @@ BOTTLES = ["Bottle", "2 Bottles", "3 Bottles", "4 Bottles"]
 READABLE = frozenset(AT_LEAST) | frozenset(BITS) | frozenset(BOTTLES)
 SWORD = 0x359
 NO_SWORDS = 0xFF  # what a swordless seed puts in the sword's byte
-SWORDLESS = "swordless"  # not an item: held in a seed with that for its swords
 HEALTH_AT = 0x36C  # the most health the player can have, in eighths of a heart
 # Hearts are held as these, one for each the player has, so a rule that asks for four asks for the fourth
 HEARTS = [f"{count} Hearts" for count in range(1, 21)]
@@ -111,8 +111,8 @@ def with_hearts(items: frozenset[str], count: int) -> frozenset[str]:
     return (items - frozenset(HEARTS)) | frozenset(HEARTS[:count])
 
 
-# What is held on a new map. With no game to say, the seed is not taken as standard
-STARTING_ITEMS = with_hearts(frozenset({ZELDA_DELIVERED}), FIRST_HEARTS)
+# What is held on a new map
+STARTING_ITEMS = with_hearts(frozenset(), FIRST_HEARTS)
 
 
 def items_held(save: bytes) -> frozenset[str]:
@@ -127,19 +127,12 @@ def items_held(save: bytes) -> frozenset[str]:
     held |= set(BOTTLES[: sum(1 for address in BOTTLES_AT if at(address))])
     if at(PROGRESS_AT) >= 2:
         held.add(ZELDA_DELIVERED)
-    if save[SWORD - ITEMS_AT] == NO_SWORDS:
-        held.add(SWORDLESS)
     return with_hearts(frozenset(held), at(HEALTH_AT) // 8)
 
 
 def events_held(rooms: bytes) -> frozenset[str]:
     """What has been done that the randomizer counts as held, from the rooms' save data."""
     return frozenset({OPEN_FLOODGATE}) if rooms[FLOODGATE_AT] & FLOODGATE_BIT else frozenset()
-
-
-def settings_held(swamp_patch: bytes) -> frozenset[str]:
-    """What is held for the seed's settings, from the ROM's byte at SWAMP_PATCH_AT."""
-    return frozenset() if swamp_patch[0] else frozenset({SWAMP_IN_PLACE})
 
 
 def small_keys(save: bytes, dungeon: int) -> dict[str, int]:
@@ -202,16 +195,30 @@ def negated(rule: Rule) -> Rule:
     return rule[1] if isinstance(rule, tuple) and rule[0] == "not" else ("not", rule)
 
 
-def enough_magic(needed: int) -> Rule:
+def enough_magic(needed: int, full_refill: bool = False) -> Rule:
     """What having this much magic takes, as can_extend_magic in BaseClasses.py has it: a bar that holds it, or
-    bottles to fill the bar again from, each good for one bar more.
+    bottles to fill the bar again from.
 
-    The randomizer counts the bottles only where a shop that sells green or blue potion can be got to, and counts
-    each for less in a hard seed. Neither is known: the shop is taken as got to, and the seed as not hard.
+    full_refill: each bottle is good for a whole bar more whatever the seed's Item Functionality. Otherwise it is
+    good for half a bar in a hard seed and a quarter in an expert one.
+    The randomizer counts the bottles only where a shop that sells green or blue potion can be got to. That is
+    not known: the shop is taken as got to.
     """
-    ways = []
-    for upgrade, bar in ((None, MAGIC_BAR), *MAGIC_BARS.items()):
-        bottles = -(-needed // bar) - 1
-        if bottles <= len(BOTTLES):
-            ways.append(combine("all", [*([upgrade] if upgrade else []), *([BOTTLES[bottles - 1]] if bottles > 0 else [])]))
-    return combine("any", ways)
+
+    def with_bottles_worth(share: float) -> Rule:
+        ways = []
+        for upgrade, bar in ((None, MAGIC_BAR), *MAGIC_BARS.items()):
+            # The fewest bottles that bring the bar to what is needed, if any number of them does
+            enough = [bottles for bottles in range(len(BOTTLES) + 1) if bar + int(bar * share * bottles) >= needed]
+            if enough:
+                ways.append(combine("all", [*([upgrade] if upgrade else []), *([BOTTLES[enough[0] - 1]] if enough[0] else [])]))
+        return combine("any", ways)
+
+    usual = with_bottles_worth(1)
+    if full_refill:
+        return usual
+    hard, expert = with_bottles_worth(0.5), with_bottles_worth(0.25)
+    if usual == hard == expert:
+        return usual
+    not_usual = combine("any", [HARD_ITEMS, EXPERT_ITEMS])
+    return combine("any", [combine("all", [negated(not_usual), usual]), combine("all", [HARD_ITEMS, hard]), combine("all", [EXPERT_ITEMS, expert])])

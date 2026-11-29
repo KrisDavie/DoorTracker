@@ -6,7 +6,7 @@ from PySide6.QtWidgets import QToolButton
 
 import DoorsTracker
 from data.doors_sprite_data import REACHABLE, dungeon_lobbies
-from gui.Doors import kill_rooms
+from gui.Doors import kill_rooms, seed_settings
 from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, CheckState, DoorState
 from gui.Doors.kill_rooms import KILL_ROOMS, NA, PICKS, ROOMS_BY_TILE, clearing
 from gui.Doors.logic import SWORDLESS, holds
@@ -33,12 +33,12 @@ def test_everything_an_enemy_can_be_picked_as_has_a_picture():
 def test_a_kind_left_out_as_the_twin_of_another_takes_the_same_to_kill():
     room = "Ice Jelly Key"  # three enemies
     for twin, kind in kill_rooms.TWINS.items():
-        assert clearing(room, (twin,) * 3) == clearing(room, (kind,) * 3)
+        assert clearing(room, (twin,) * 3, False) == clearing(room, (kind,) * 3, False)
 
 
 def test_killing_a_rooms_enemies_takes_what_the_randomizer_says_it_does():
     def original(room):
-        return clearing(room, tuple(enemy.original for enemy in KILL_ROOMS[room].enemies))
+        return clearing(room, tuple(enemy.original for enemy in KILL_ROOMS[room].enemies), False)
 
     assert original(ROOM) == "Bow"
     # A Terrorpin has to be flipped with the hammer, and a Stalfos Knight bombed
@@ -46,13 +46,13 @@ def test_killing_a_rooms_enemies_takes_what_the_randomizer_says_it_does():
     assert original("Ice Stalfos Hint") == "Bombs"
     # Nothing in the tile room has to be killed: a seed with enemies shuffled can put something there that does
     assert original("GT Tile Room") is True
-    assert clearing("GT Tile Room", ("Terrorpin", NA)) == "Hammer"
+    assert clearing("GT Tile Room", ("Terrorpin", NA), False) == "Hammer"
 
 
 def test_an_enemy_with_less_health_in_one_world_is_taken_as_having_the_less():
     # A dungeon's rooms are in whichever world the seed joins them to. Five Ravens take five bombs in the light
     # world and ten in the dark, where a room's are eight at the most
-    assert holds(clearing("Desert Four Statues", ("Raven",) * 5), frozenset({"Bombs"}))
+    assert holds(clearing("Desert Four Statues", ("Raven",) * 5, False), frozenset({"Bombs"}))
 
 
 def test_a_kill_rooms_door_that_is_a_way_in_to_the_dungeon_takes_no_killing():
@@ -94,12 +94,12 @@ def test_a_click_on_an_enemy_beside_a_check_is_on_the_enemy_however_far_out_the_
 
 def test_a_way_of_killing_that_takes_more_magic_than_one_bar_takes_enough_magic():
     # Five Pengators: ten shots of the fire rod, where a bar is eight
-    rule = clearing("Ice Pengator Trap", ("Pengator",) * 5)
+    rule = clearing("Ice Pengator Trap", ("Pengator",) * 5, False)
     assert not holds(rule, frozenset({"Fire Rod"}))
     assert holds(rule, frozenset({"Fire Rod", "Bottle"}))
     assert holds(rule, frozenset({"Fire Rod", "Magic Upgrade (1/2)"}))
     # Four take eight
-    assert holds(clearing("Ice Pengator Trap", ("Pengator",) * 4 + (NA,)), frozenset({"Fire Rod"}))
+    assert holds(clearing("Ice Pengator Trap", ("Pengator",) * 4 + (NA,), False), frozenset({"Fire Rod"}))
 
 
 def test_a_boss_that_takes_more_magic_than_one_bar_takes_enough_magic():
@@ -116,6 +116,22 @@ def test_bombos_melts_kholdstares_shell_with_a_sword_or_in_a_swordless_seed():
         assert holds(rule, frozenset({"Bombos", "Hammer", "Fighter Sword", "Master Sword"}))
     usual, _on_ice = boss_rules["Kholdstare"]
     assert holds(usual, frozenset({"Bombos", "Hammer", SWORDLESS}))
+
+
+def test_item_functionality_reaches_the_bosses_and_the_kill_rooms():
+    def facts(functionality):
+        return seed_settings.facts(seed_settings.DEFAULTS | {"item_functionality": functionality})
+
+    # Blind on ice: the Cane of Byrna is protection in a normal seed alone
+    _usual, on_ice = boss_rules["Blind"]
+    held = frozenset({"Cane of Somaria", "Cane of Byrna"})
+    assert [holds(on_ice, held | facts(each)) for each in ("normal", "hard", "expert")] == [True, False, False]
+    # A Hinox takes more of the Cane of Byrna's magic than one bar holds: a bottle is good for a whole bar more,
+    # for half of one, or for a quarter
+    rule = clearing("Hyrule Dungeon Armory Main", ("Hinox",), False)
+    held = frozenset({"Cane of Byrna", "Bottle"})
+    assert [holds(rule, held | facts(each)) for each in ("normal", "hard", "expert")] == [True, False, False]
+    assert [holds(rule, held | {"2 Bottles"} | facts(each)) for each in ("normal", "hard", "expert")] == [True, True, False]
 
 
 def test_a_kill_rooms_way_out_takes_killing_the_enemies_it_has():

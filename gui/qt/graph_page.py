@@ -1110,6 +1110,7 @@ class GraphPage(QWidget):
             self._place_items_panel()
         elif name == "mode":
             self.items_panel.show_slot(ZELDA_DELIVERED, value == "standard")
+            self.redraw_canvas()
         elif name == "show_repulsion":
             if self._reach is not None:
                 self._reach.setVisible(value)

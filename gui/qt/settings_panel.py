@@ -36,8 +36,9 @@ class Buttons:
     buttons: tuple[tuple[str, str], ...]
 
 
-# The randomizer's values for its Mode setting, each with its name for it
+# The randomizer's values for its Mode setting, each with its name for it, and for Item Functionality
 MODES = (("open", "Open"), ("standard", "Standard"), ("inverted", "Inverted"))
+ITEM_FUNCTIONALITY = (("normal", "Normal"), ("hard", "Hard"), ("expert", "Expert"))
 # Panel -> its columns, each a list of (heading, rows)
 PANELS: dict[str, list[list[tuple[str, list[Option | Buttons]]]]] = {
     "Seed": [
@@ -47,6 +48,7 @@ PANELS: dict[str, list[list[tuple[str, list[Option | Buttons]]]]] = {
                 [
                     Option("mode", "Mode", "A standard seed's rules for the escape hold until Zelda is delivered", choices=MODES),
                     Option("swordless", "Swordless"),
+                    Option("item_functionality", "Item Functionality", choices=ITEM_FUNCTIONALITY),
                     Option("boss_shuffle", "Boss Shuffle", "Off: each boss room has its own boss"),
                     Option("decoupled_doors", "Decoupled Doors"),
                     Option("enemy_shuffle", "Enemy Shuffle", "Each kill room shows its enemies, to pick the kind of each"),

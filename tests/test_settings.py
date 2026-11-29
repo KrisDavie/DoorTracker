@@ -6,7 +6,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
 import DoorsTracker
-from gui.Doors.logic import STARTING_ITEMS, SWORDLESS, ZELDA_DELIVERED
+from gui.Doors import seed_settings
+from gui.Doors.graph_model import DoorState
+from gui.Doors.logic import ZELDA_DELIVERED
+from gui.Doors.rooms import DOORS
 
 TAB = "Turtle_Rock"
 
@@ -65,29 +68,52 @@ def test_each_panel_is_opened_by_its_tab_at_the_top_right_corner_of_the_map(wind
     assert corner() == page.mapTo(window, page.rect().topRight()) != at
 
 
-def test_swordless_is_held_like_an_item_and_only_a_standard_seed_has_zelda_to_deliver(window):
+def test_only_a_standard_seed_has_zelda_to_deliver(window):
+    # The throne room's tapestry is closed in a standard seed until Zelda is delivered
+    window.select_dungeon("Hyrule_Castle")
+    page = window.current_page()
+    model, behind = page.model, "Hyrule Castle Throne Room N"
+    model.add_tile(DOORS[behind].tile, has_been_lit=True)
+    model.add_lobby_door("Hyrule Castle Throne Room South Stairs", "Hyrule_Castle")
+    model.update()
+    mode = window.panels.controls["mode"]
+    # Her cell in the items panel, with what else has been done
+    delivered = next(label for slot, label in page.items_panel.slots if slot.items == (ZELDA_DELIVERED,))
+
+    assert mode.currentText() == "Open" and model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
+    mode.setCurrentIndex(mode.findText("Standard"))
+    assert model.door_state(behind) is DoorState.BLOCKED and not delivered.isHidden()
+    # That she has been is not a setting: it is kept as what is held is
+    QTest.mouseClick(delivered, Qt.MouseButton.LeftButton)
+    assert model.door_state(behind) is DoorState.OPEN and ZELDA_DELIVERED in window.tracker_data()["items"]
+    QTest.mouseClick(delivered, Qt.MouseButton.RightButton)
+    assert model.door_state(behind) is DoorState.BLOCKED
+    mode.setCurrentIndex(mode.findText("Inverted"))
+    assert model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
+
+
+def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them(window):
     controls = window.panels.controls
-    mode = controls["mode"]
-    # Zelda's cell in the items panel, with what else has been done
-    delivered = next(label for slot, label in window.current_page().items_panel.slots if slot.items == (ZELDA_DELIVERED,))
-
-    def in_play():
-        (items,) = {page.model.items for page in window.pages.values()}
-        return items
-
-    # In a seed that is not standard she counts as delivered, and has no cell
-    assert mode.currentText() == "Open" and in_play() == STARTING_ITEMS and delivered.isHidden()
+    mode, difficulty = controls["mode"], controls["item_functionality"]
     controls["swordless"].click()
     mode.setCurrentIndex(mode.findText("Standard"))
-    assert in_play() == STARTING_ITEMS - {ZELDA_DELIVERED} | {SWORDLESS} and not delivered.isHidden()
-    # Both are kept with the map, as anything held is
-    QTest.mouseClick(delivered, Qt.MouseButton.LeftButton)
-    assert in_play() == STARTING_ITEMS | {SWORDLESS} == frozenset(window.tracker_data()["items"])
-    # What is read from a game says, as for anything held
-    window.set_held(STARTING_ITEMS - {ZELDA_DELIVERED}, {})
-    assert not controls["swordless"].isChecked() and ZELDA_DELIVERED not in in_play()
-    mode.setCurrentIndex(mode.findText("Inverted"))
-    assert in_play() == STARTING_ITEMS and delivered.isHidden()
+    difficulty.setCurrentIndex(difficulty.findText("Hard"))
+    mine = {"swordless": True, "mode": "standard", "item_functionality": "hard"}
+    saved = window.tracker_data()
+    assert saved["seed"] == seed_settings.DEFAULTS | mine
+
+    # A map saved with other settings brings them, and one from before they were saved leaves them as they are
+    other = {name: {} for name in window.pages} | {"seed": seed_settings.DEFAULTS | {"enemy_shuffle": True}}
+    window.load_data(other)
+    assert not controls["swordless"].isChecked() and mode.currentText() == "Open" and controls["enemy_shuffle"].isChecked()
+    window.load_data({name: {} for name in window.pages})
+    assert controls["enemy_shuffle"].isChecked()
+    window.load_data(saved)
+    assert {name: window.settings[name] for name in mine} == mine
+    assert controls["swordless"].isChecked() and mode.currentText() == "Standard" and difficulty.currentText() == "Hard"
+    # A new map keeps them
+    window.new_map()
+    assert window.tracker_data()["seed"] == seed_settings.DEFAULTS | mine
 
 
 def test_the_view_panels_buttons_fit_and_lay_out_the_tab_shown(window, monkeypatch):

@@ -27,7 +27,7 @@ from data.doors_data import (
 )
 from data.doors_sprite_data import REACHABLE
 from data.worlds_data import World, dungeon_worlds
-from gui.Doors import layout, rooms
+from gui.Doors import layout, rooms, seed_settings
 from gui.Doors.bosses import BOSS_ROOMS, beating
 from gui.Doors.seed_map import OWN_BOSSES
 from gui.Doors.checks import BIG_KEY_DROPS, Drop, checks
@@ -1090,7 +1090,8 @@ class GraphModel:
         # Only an entrance is a place to start from: a room nothing leads to has no way to it yet
         starts = [door for door in self.lobby_door_names() if not self.assumed(door)]
         self._routed, _, self._routed_doors = self._walk(starts, None)
-        self._reachable, self._held, self._passable_doors = self._walk(starts, self.items)
+        # The rules ask for what holds in the seed as they ask for items
+        self._reachable, self._held, self._passable_doors = self._walk(starts, self.items | seed_settings.facts(self.settings))
         # For a check the map does not lead to, what gets done on the way to it is not known: only items are asked
         self._held_unrouted = self._held | EVENTS
         self._unkilled = {room: self._unkillable(room) for room in KILL_ROOMS}
@@ -1778,7 +1779,7 @@ class GraphModel:
     def kill_rule(self, room: str) -> Rule:
         """What killing a kill room's enemies takes. One not known could be anything: it is taken as one that
         need not be killed."""
-        return clearing(room, tuple(kind or NA for kind in self.enemy_kinds(room)))
+        return clearing(room, tuple(kind or NA for kind in self.enemy_kinds(room)), self.settings["swordless"])
 
     def _ways_in(self) -> set[str]:
         """The doors the seed has made ways in to the dungeon, as the map has them."""
@@ -1835,7 +1836,7 @@ class GraphModel:
         alone = set()
         for place, number, kind in counted:
             only = tuple(kind if at == place else NA for at in range(len(enemies)))
-            if not holds(clearing(room, only), self._held, self._reachable):
+            if not holds(clearing(room, only, self.settings["swordless"]), self._held, self._reachable):
                 alone.add(number)
         return alone or {number for _place, number, _kind in counted}
 

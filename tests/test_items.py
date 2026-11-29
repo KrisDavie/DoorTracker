@@ -1,9 +1,13 @@
 """The items panel, and the reading of small keys."""
 
+from types import SimpleNamespace
+from typing import Any
+
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
 from DoorsTracker import IconPicker
+from gui.Doors import seed_settings
 from gui.Doors.logic import (
     BIG_KEYS,
     BOTTLES,
@@ -21,6 +25,9 @@ from gui.Doors.logic import (
     small_keys,
 )
 from gui.qt.items_panel import BIG_KEY_PICTURE, ITEMS, PICTURE_NAMES, PICTURES, SHORT_NAMES, SLOTS, clicked, picture, slot_picture
+
+# After the tracker's own modules, which make the randomizer importable
+from ALttPDoorRandomizer.BaseClasses import CollectionState  # noqa: E402
 
 
 def test_every_item_read_has_a_place_and_a_picture():
@@ -65,14 +72,33 @@ def test_bottles_are_counted_and_the_magic_upgrade_read():
     assert held & set(MAGIC_BARS) == {"Magic Upgrade (1/2)"}
 
 
-def test_enough_magic_is_a_bar_that_holds_it_or_bottles_to_fill_the_bar_again():
-    # Twenty is two and a half of the bar the game starts with
-    rule = enough_magic(20)
-    assert not holds(rule, frozenset({"Bottle"}))
-    assert holds(rule, frozenset({"Bottle", "2 Bottles"}))
-    assert not holds(rule, frozenset({"Magic Upgrade (1/2)"}))
-    assert holds(rule, frozenset({"Magic Upgrade (1/2)", "Bottle"}))
-    assert holds(rule, frozenset({"Magic Upgrade (1/2)", "Magic Upgrade (1/4)"}))
+def test_enough_magic_is_what_the_randomizer_says_in_every_item_functionality():
+    class State:
+        """As much of the randomizer's state as its can_extend_magic asks of one, with a potion shop got to."""
+
+        def __init__(self, items, functionality):
+            self.items = items
+            self.world = SimpleNamespace(difficulty_adjustments={1: functionality})
+
+        def has(self, item, player):
+            return item in self.items
+
+        def can_buy_unlimited(self, item, player):
+            return True
+
+        def bottle_count(self, player):
+            return len(self.items & set(BOTTLES))
+
+    the_randomizers: Any = CollectionState.can_extend_magic  # run on the stand-in for its state
+    for functionality in ("normal", "hard", "expert"):
+        facts = seed_settings.facts(seed_settings.DEFAULTS | {"item_functionality": functionality})
+        for upgrades in ((), ("Magic Upgrade (1/2)",), ("Magic Upgrade (1/2)", "Magic Upgrade (1/4)")):
+            for bottles in range(len(BOTTLES) + 1):
+                items = frozenset({*upgrades, *BOTTLES[:bottles]})
+                for needed in range(1, 170):
+                    for full_refill in (False, True):
+                        said = the_randomizers(State(items, functionality), 1, needed, full_refill)
+                        assert holds(enough_magic(needed, full_refill), items | facts) == said, (functionality, items, needed, full_refill)
     assert enough_magic(8) is True
     # The biggest bar and four bottles hold 160
     assert enough_magic(161) is False

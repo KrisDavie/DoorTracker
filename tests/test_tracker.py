@@ -74,7 +74,7 @@ class PlaybackOver(grpc.aio.AioRpcError):
         pass
 
 
-def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, swamp_patch=0, drop_checks=()):
+def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, drop_checks=()):
     """Feed the readings to the real loop. Returns the map's state as it was before each labelled reading, and at the end.
 
     collected: (table, room, mask) flags the game has set, for the tracker's reads of what has been collected.
@@ -82,7 +82,6 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
     equipment: {address in save data: byte} for the items held.
     rom: what the ROM holds of the seed's map, as support.a_rom gives it.
     sprite: what the ROM holds of the player's sprite, by name in link_sprite.READS. All zeros for what is not given.
-    swamp_patch: the ROM's byte for whether the dam or the way in to the swamp's palace is moved.
     during_check_read: called while the tracker waits for its read of what has been collected.
     """
     model = window.pages[TAB].model
@@ -93,7 +92,6 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
         tables[table][room * 2 : room * 2 + 2] = word.to_bytes(2, "little")
     for address, value in (equipment or {}).items():
         tables["items"][address - ITEMS_AT] = value
-    tables["swamp_patch"][0] = swamp_patch
     in_rom = {name: bytearray(size) for name, (_, size) in seed_map.DROP_CHECK_READS.items()}
     for table, room, mask in drop_checks:
         word = int.from_bytes(in_rom[table][room * 2 : room * 2 + 2], "little") | mask
@@ -262,15 +260,17 @@ def test_the_items_the_game_holds_reach_every_tab(window, app, monkeypatch):
     in_game = reading(tile, door["x"], door["y"])
     assert window.pages[TAB].model.items == STARTING_ITEMS
 
-    # The hammer, and the mitts, which also lift what the glove lifts. The ROM says the dam and the way in to the
-    # swamp's palace are not moved
+    # The hammer, and the mitts, which also lift what the glove lifts
     play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2})
     for page in window.pages.values():
-        assert page.model.items == {"Hammer", "Power Glove", "Titans Mitts", "swamp in place"}
-    # and then that one of them is
-    play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2}, swamp_patch=1)
-    for page in window.pages.values():
         assert page.model.items == {"Hammer", "Power Glove", "Titans Mitts"}
+    # What the game shows of the seed's settings is not held: it sets them. Zelda still to deliver is a standard
+    # seed
+    assert (window.settings["mode"], window.settings["swordless"]) == ("standard", False)
+    assert window.panels.controls["mode"].currentText() == "Standard"
+    # and a sword byte of no swords a swordless one
+    play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2, 0x359: 0xFF})
+    assert window.settings["swordless"] and window.panels.controls["swordless"].isChecked()
 
 
 def test_the_floodgate_is_open_while_the_game_has_water_in_the_swamps_first_room(window, app, monkeypatch):

@@ -34,12 +34,12 @@ from data.doors_data import dungeon_lobbies, eg_tile_multiuse
 from data.vanilla_data import vanilla_layout_optimized
 from data.worlds_data import World, dungeon_worlds
 from gui import files
-from gui.Doors import link_sprite, rooms, seed_map, spoiler
+from gui.Doors import link_sprite, rooms, seed_map, seed_settings, spoiler
 from gui.Doors.bosses import BOSSES
 from gui.Doors.checks import DROPS, Drop, checks
 from gui.Doors.kill_rooms import NA, PICKS
 from gui.Doors.layout import REPEL_RANGE
-from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, SWORDLESS, ZELDA_DELIVERED, events_held, items_held, settings_held, small_keys
+from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, events_held, items_held, small_keys
 from gui.qt.graph_page import Assets, GraphPage
 from gui.qt.settings_panel import OPTIONS, SettingsPanels, in_range
 
@@ -72,13 +72,9 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "follow_player": False,
     "spacing": float(REPEL_RANGE),
     "dead_end_pull": 2.5,
-    # The Seed panel: what the seed was made with. Swordless is not here: it is held like an item
-    "mode": "open",  # one of settings_panel.MODES
-    "boss_shuffle": False,
-    "decoupled_doors": False,
-    "enemy_shuffle": False,
-    "pottery_mode": "none",  # one of checks.POTTERY
-    "enemy_drop_mode": "none",  # one of checks.ENEMY_DROPS
+    # The seed's settings, which the Seed panel shows. They are also kept with each map: these are what a new map
+    # starts with
+    **seed_settings.DEFAULTS,
     # File menu
     "map_reveals": False,
     "compass_reveals": False,
@@ -90,8 +86,21 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "vanilla_drops": True,
 }
 UNREAD_SETTINGS = {"vanilla_drops"}
-# The Seed panel's boxes for what is held like an item: option -> the item
-HELD_OPTIONS = {"swordless": SWORDLESS}
+
+
+def right_kind(name: str, value: Any) -> bool:
+    """Whether a value read from a file is one a setting can have."""
+    default = DEFAULT_SETTINGS[name]
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, str):
+        # One of a dropdown's choices
+        return value in [choice for choice, _label in OPTIONS[name].choices]
+    if isinstance(default, float):
+        # yaml also reads .nan and .inf as numbers
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    # A setting with no default is text, once it has a value
+    return value is None or isinstance(value, str)
 
 
 def read_settings(file: Path) -> dict[str, Any]:
@@ -103,19 +112,7 @@ def read_settings(file: Path) -> dict[str, Any]:
     for name, value in saved.items():
         if name not in DEFAULT_SETTINGS or name in UNREAD_SETTINGS:
             continue
-        default = DEFAULT_SETTINGS[name]
-        if isinstance(default, bool):
-            right_kind = isinstance(value, bool)
-        elif isinstance(default, str):
-            # One of a dropdown's choices
-            right_kind = value in [choice for choice, _label in OPTIONS[name].choices]
-        elif isinstance(default, float):
-            # yaml also reads .nan and .inf as numbers
-            right_kind = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-        else:
-            # A setting with no default is text, once it has a value
-            right_kind = value is None or isinstance(value, str)
-        if not right_kind:
+        if not right_kind(name, value):
             raise ValueError(f"{name}: {value!r}")
         settings[name] = value
     return settings
@@ -134,8 +131,8 @@ def read_autosave(file: Path) -> dict[str, Any]:
 
 # What a room counts down, by the save data's table of them -> the setting that says which of them are checks
 COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
-# The items and small keys held on a new map. Zelda is not delivered: see MainWindow._items_in_play
-NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS - {ZELDA_DELIVERED}, {})
+# The items and small keys held on a new map
+NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS, {})
 TAB_ARROW = QSize(8, 10)  # the arrow on the tab of the dungeon the player is in
 # What the Help menu shows
 AI_DISCLOSURE = "<p>This tracker was written with Claude. Sorry about that.</p>"
@@ -392,7 +389,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         # The Seed and View panels are over the top right corner of the map, in whichever tab is shown: what they
         # set is the same in every tab
-        self.panels = SettingsPanels(central, self.settings | self._held_options(), self._panel_changed, self._panel_pressed)
+        self.panels = SettingsPanels(central, self.settings, self.set_option, self._panel_pressed)
         self.pages: dict[str, GraphPage] = {}  # by dungeon, in tab order
         for dungeon, world in dungeon_worlds.items():
             if dungeon in ("Overworld", "Underworld"):
@@ -409,18 +406,6 @@ class MainWindow(QMainWindow):
             self.select_dungeon(self.settings["tab"])
         self.tabs.currentChanged.connect(self._tab_changed)
         self._build_menus()
-        # Every tab starts with what is held, as the saved mode has it
-        self._show_held(*self._held)
-
-    def _items_in_play(self) -> frozenset[str]:
-        """The items held, as the rules are asked about them. Only a standard seed starts with Zelda still to
-        deliver (init_open_mode_sram in the randomizer's Rom.py): in any other she counts as delivered."""
-        items = self._held[0]
-        return items if self.settings["mode"] == "standard" else items | {ZELDA_DELIVERED}
-
-    def _held_options(self) -> dict[str, bool]:
-        """Each of HELD_OPTIONS -> whether its box is ticked."""
-        return {name: item in self._held[0] for name, item in HELD_OPTIONS.items()}
 
     def _place_panels(self) -> None:
         """Keep the Seed and View panels at the top right corner of the map."""
@@ -590,15 +575,6 @@ class MainWindow(QMainWindow):
         """A button of the View panel was pressed. It acts on the tab shown."""
         {"fit": self._fit, "relayout": self._relayout}[name]()
 
-    def _panel_changed(self, name: str, value: Any) -> None:
-        """A control of the Seed or View panel was used to change its option."""
-        if name in HELD_OPTIONS:
-            item = HELD_OPTIONS[name]
-            items, keys = self._held
-            self.set_held(items | {item} if value else items - {item}, keys)
-        else:
-            self.set_option(name, value)
-
     def _device_picked(self) -> None:
         self.start_tracking(device=self.sender().objectName())
 
@@ -647,11 +623,11 @@ class MainWindow(QMainWindow):
             action.blockSignals(False)
         if name == "show_fps":
             self.fps_label.setVisible(bool(value))
-        elif name == "mode":
-            # The mode says whether Zelda counts as delivered
-            self._show_held(*self._held)
         for page in self.pages.values():
             page.option_changed(name)
+        if name in seed_settings.DEFAULTS:
+            # The seed's settings are kept with the map
+            self.map_changed()
         if name in COUNTED.values():
             for page in self.pages.values():
                 page.scene.update()
@@ -725,6 +701,11 @@ class MainWindow(QMainWindow):
         # A file from before these were saved has neither
         items, keys = data.pop("items", None), data.pop("small_keys", None)
         held = NOTHING_HELD if items is None else (frozenset(items), dict(keys or {}))
+        # The seed's settings the map was saved with. One the file does not have stays as it is
+        saved = data.pop("seed", None)
+        for name, value in (saved if isinstance(saved, dict) else {}).items():
+            if name in seed_settings.DEFAULTS and right_kind(name, value) and self.settings[name] != value:
+                self.set_option(name, value)
         self.seed_hash, self.collected = seed_hash, collected
         self._forget_game(held)
         self._adopt_seed = False
@@ -752,6 +733,7 @@ class MainWindow(QMainWindow):
         data["collected"] = sorted(self.collected)
         items, keys = self._held
         data["items"], data["small_keys"] = sorted(items), dict(keys)
+        data["seed"] = {name: self.settings[name] for name in seed_settings.DEFAULTS}
         return data
 
     # ----------------------------------------------------------------- autosave
@@ -959,10 +941,11 @@ class MainWindow(QMainWindow):
         if collected != self.collected:
             # This also puts back any check clicked on the map that the game does not agree with
             self._set_collected(collected)
-        items = items_held(memory["items"]) | events_held(memory["room"]) | settings_held(memory["swamp_patch"])
-        if ZELDA_DELIVERED not in items and self.settings["mode"] != "standard":
-            # Only a standard seed starts with Zelda still to deliver
-            self.set_option("mode", "standard")
+        # What the game shows of the seed's settings takes the place of what the Seed panel had
+        for name, value in seed_settings.read(memory["items"]).items():
+            if self.settings[name] != value:
+                self.set_option(name, value)
+        items = items_held(memory["items"]) | events_held(memory["room"])
         held = items, small_keys(memory["items"], memory["dungeon"][0])
         if held != self._held:
             # This also puts back anything clicked in the items panel that the game does not agree with
@@ -1011,10 +994,8 @@ class MainWindow(QMainWindow):
 
     def _show_held(self, items: frozenset[str], small_keys: dict[str, int]) -> None:
         self._held = items, small_keys
-        for name, ticked in self._held_options().items():
-            self.panels.show_value(name, ticked)
         for page in self.pages.values():
-            page.set_items(self._items_in_play(), small_keys)
+            page.set_items(items, small_keys)
 
     def new_map(self) -> None:
         """File -> New: an empty map that belongs to no seed."""

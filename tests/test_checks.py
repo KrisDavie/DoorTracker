@@ -7,7 +7,8 @@ from data.doors_data import regions_to_doors
 from data.doors_sprite_data import REACHABLE
 from gui.Doors.checks import DROPS, POTTERY, checks
 from gui.Doors.graph_model import CHECKS_BY_TILE, CheckState, DoorState
-from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, NO_SWORDS, ORANGE, READABLE, SWORD, holds, items_held, with_hearts
+from gui.Doors import seed_settings
+from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, ORANGE, READABLE, holds, items_held, with_hearts
 from gui.Doors.rooms import DOORS, SPLIT, Node
 from gui.Doors.rules import check_regions, check_rules, passage_rules, seeded_rules
 from gui.qt.style import BLOCKED, DOOR_OPEN
@@ -51,11 +52,14 @@ def test_items_are_read_from_the_save_data():
     equipment = {0x34B: 1, 0x354: 2, 0x359: 0xFF, 0x35A: 2, 0x38C: 0x40, 0x35D: 3, 0x370: 10, 0x36C: 0x28, 0x366: 0x18}
     for address, value in equipment.items():
         save[address - ITEMS_AT] = value
-    held = {"Hammer", "Power Glove", "Titans Mitts", "swordless", "Blue Shield", "Red Shield", "Red Boomerang", "Bottle", "Bombs"}
+    held = {"Hammer", "Power Glove", "Titans Mitts", "Blue Shield", "Red Shield", "Red Boomerang", "Bottle", "Bombs"}
     assert items_held(bytes(save)) == held | {"Big Key (Thieves Town)", "Big Key (Turtle Rock)"} | set(HEARTS[:5])
-    # The game's progress, at what it is once Zelda is in the sanctuary
+    # The sword byte is one of the seed's settings. Zelda still to deliver is a standard seed
+    assert seed_settings.read(bytes(save)) == {"swordless": True, "mode": "standard"}
+    # The game's progress, at what it is once Zelda is in the sanctuary: the mode can no longer be told
     save[0x3C5 - ITEMS_AT] = 2
     assert "Zelda Delivered" in items_held(bytes(save))
+    assert seed_settings.read(bytes(save)) == {"swordless": True}
 
 
 def test_a_check_is_blocked_until_the_item_its_rule_names_is_held():
@@ -267,15 +271,28 @@ def test_the_way_past_ganons_towers_middle_boss_takes_the_cape_when_it_is_trinex
 
 
 def test_a_swordless_seed_takes_its_own_rules():
-    save = bytearray(ITEMS_LENGTH)
-    assert not holds(passage_rules["Tower Altar NW"], items_held(bytes(save)))
-    assert not holds(check_rules["Ice Palace - Freezor Chest"], items_held(bytes(save)) | {"Bombos"})
-    save[SWORD - ITEMS_AT] = NO_SWORDS
-    assert holds(passage_rules["Tower Altar NW"], items_held(bytes(save)))
-    assert holds(check_rules["Ice Palace - Freezor Chest"], items_held(bytes(save)) | {"Bombos"})
+    usual = seed_settings.facts(seed_settings.DEFAULTS)
+    swordless = seed_settings.facts(seed_settings.DEFAULTS | {"swordless": True})
+    assert not holds(passage_rules["Tower Altar NW"], usual)
+    assert not holds(check_rules["Ice Palace - Freezor Chest"], usual | {"Bombos"})
+    assert holds(passage_rules["Tower Altar NW"], swordless)
+    assert holds(check_rules["Ice Palace - Freezor Chest"], swordless | {"Bombos"})
     # Its rule for a door the seed has made a trap door is in place of the usual one too
-    assert holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], items_held(bytes(save)) | {"Bombos"})
-    assert not holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], frozenset({"Bombos"}))
+    assert holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], swordless | {"Bombos"})
+    assert not holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], usual | {"Bombos"})
+
+
+def test_the_seeds_settings_reach_a_model_as_what_its_rules_ask_for():
+    # The freezor chest's room, entered by its own door: Bombos melts the freezor in a swordless seed alone
+    name = "Ice Palace - Freezor Chest"
+    model = model_leading_to(name, "Ice_Palace")
+    model.set_items(frozenset({"Bombos"}))
+    assert model.check_state(name) is CheckState.BLOCKED
+    model.settings["swordless"] = True
+    model.update()
+    assert model.check_state(name) is CheckState.OPEN
+    # What is held is still only what the player holds
+    assert model.items == {"Bombos"}
 
 
 def test_the_chests_past_the_gap_in_the_dms_room_take_the_hookshot():
@@ -315,10 +332,11 @@ def test_the_throne_rooms_tapestry_is_closed_in_a_standard_seed_until_zelda_can_
     model.add_tile(DOORS[behind].tile, has_been_lit=True)
     model.add_lobby_door("Hyrule Castle Throne Room South Stairs", "Hyrule_Castle")
     model.update()
-    # No game has been read: the seed is not taken as standard
+    # In a seed that is not standard Zelda counts as delivered
     assert model.door_state(behind) is DoorState.OPEN
-    # A standard seed's game, before Zelda is delivered
-    model.set_items(frozenset())
+    # A standard seed, before she is
+    model.settings["mode"] = "standard"
+    model.update()
     assert model.door_state(behind) is DoorState.BLOCKED
     # A way to her cell, and then the big key that opens it
     model.add_tile(checks["Hyrule Castle - Zelda's Chest"]["tile"], has_been_lit=True)
@@ -376,13 +394,9 @@ def test_a_check_past_a_passage_is_blocked_until_the_item_for_the_passage_is_hel
     assert model.check_state(name) is CheckState.BLOCKED
     model.set_items(frozenset({"Fighter Sword", "Flippers"}))
     assert model.check_state(name) is CheckState.BLOCKED
-    # The moat has water once the dam's lever is pulled
+    # The moat has water once the dam's lever is pulled. That is all it takes: the randomizer also asks for the
+    # mirror where the water would be gone again by the time the player walked in, which the game's own mark says
     model.set_items(frozenset({"Fighter Sword", "Flippers", "Open Floodgate"}))
-    assert model.check_state(name) is CheckState.OPEN
-    # In a seed with the dam and the way in to the palace where they were, the randomizer asks for the mirror too
-    model.set_items(frozenset({"Fighter Sword", "Flippers", "Open Floodgate", "swamp in place"}))
-    assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(frozenset({"Fighter Sword", "Flippers", "Open Floodgate", "swamp in place", "Magic Mirror"}))
     assert model.check_state(name) is CheckState.OPEN
 
 
