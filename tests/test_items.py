@@ -20,7 +20,7 @@ from gui.Doors.logic import (
     items_held,
     small_keys,
 )
-from gui.qt.items_panel import BIG_KEY_PICTURE, ITEMS, PICTURE_NAMES, PICTURES, SHORT_NAMES, SLOTS, clicked, picture, slot_picture
+from gui.qt.items_panel import BIG_KEY_PICTURE, DONE, ITEMS, PICTURE_NAMES, PICTURES, SHORT_NAMES, SLOTS, clicked, picture, slot_picture
 
 
 def test_every_item_read_has_a_place_and_a_picture():
@@ -28,6 +28,7 @@ def test_every_item_read_has_a_place_and_a_picture():
     # A dungeon's big key is in its column of keys; its map and compass are read and not shown
     assert sorted(placed) == sorted(READABLE - {*BIG_KEYS.values(), *MAPS.values(), *COMPASSES.values()})
     assert list(SHORT_NAMES) == list(BIG_KEYS)
+    placed += [item for slot in DONE for item in slot.items]
     pictures = [PICTURE_NAMES.get(item, item) for item in placed] + [slot.start for slot in SLOTS if slot.start] + [BIG_KEY_PICTURE]
     for name in pictures:
         assert (PICTURES / f"{name}.gif").exists(), name
