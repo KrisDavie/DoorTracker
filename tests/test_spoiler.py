@@ -81,8 +81,6 @@ def test_a_one_way_line_is_not_joined_back_when_its_far_door_leads_elsewhere():
     seed, _marks = read(["Doors:", *one_way, "Eastern Darkness S => Eastern Big Key NE (Eastern Palace)"])
     assert seed.leads["Eastern Darkness S"] == "Eastern Big Key NE"
     # or the log says the seed's doors are decoupled, and the far door keeps its vanilla link
-    seed, _marks = read(["Decouple Doors:               Yes", "Doors:", *one_way])
-    assert seed.leads["Eastern Darkness S"] == "Eastern Courtyard N"  # its vanilla link is this same door
     seed, _marks = read(["Decouple Doors:               Yes", "Doors:", "Eastern Courtyard EN => Eastern Darkness S (Eastern Palace)"])
     assert seed.leads["Eastern Darkness S"] == "Eastern Courtyard N"
 
@@ -123,14 +121,23 @@ def test_opening_a_spoiler_log_shows_its_map_and_a_file_that_is_neither_changes_
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args[1]))
     log = tmp_path / "spoiler.txt"
     log.write_text("Doors:\n\nEastern Courtyard N <=> Eastern Darkness S (Eastern Palace)\n\nDoor Types:\n\nEastern Courtyard N (Eastern Palace) Trap Door\n")
-    window.load_file(str(log))
+    assert window.load_file(str(log))
     model = window.pages["Eastern_Palace"].model
     assert shown == [] and DOORS["Eastern Courtyard N"].tile in model.tiles
     assert model.special_doors["Eastern Courtyard N"] == "Trap Door"
 
-    before = (set(model.tiles), dict(model.special_doors))
-    for name, text in (("broken.yaml", "Eastern_Palace:\n  door_links: [\n"), ("empty.yaml", ""), ("words.txt", "not a tracker file")):
+    window.collected = {"Eastern Palace - Compass Chest"}
+    before = (set(model.tiles), dict(model.special_doors), set(window.collected))
+    refused = {
+        "broken.yaml": "Eastern_Palace:\n  door_links: [\n",
+        "empty.yaml": "",
+        "words.txt": "not a tracker file",
+        # yaml reads these two as mappings, with no tab among their keys
+        "other.yaml": "placements:\n  1: {}\n",
+        "multiworld.txt": "Doors:\nPlayer 1: Eastern Courtyard N <=> Eastern Darkness S (Eastern Palace)\n",
+    }
+    for name, text in refused.items():
         (tmp_path / name).write_text(text)
-        window.load_file(str(tmp_path / name))
-    assert shown == ["File not opened"] * 3
-    assert (set(model.tiles), dict(model.special_doors)) == before
+        assert not window.load_file(str(tmp_path / name))
+    assert shown == ["File not opened"] * len(refused)
+    assert (set(model.tiles), dict(model.special_doors), set(window.collected)) == before

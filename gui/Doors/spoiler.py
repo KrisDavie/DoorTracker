@@ -29,7 +29,7 @@ PLAYER_PREFIX = re.compile(r"Player \d+: ")
 
 def _door(text: str) -> str:
     """A door's name from a spoiler line. Some lines have " (Dungeon)" after the name: the right side of a Doors
-    line, except with basic door shuffle. A door's own name can end in brackets too, so the suffix is only cut
+    line, except with basic door shuffle. Three door names contain brackets themselves, so the suffix is only cut
     from text that is not a door's name."""
     text = text.strip()
     return text if text in DOORS else text.rsplit(" (", 1)[0]
@@ -89,7 +89,8 @@ def read(lines: Iterable[str]) -> tuple[SeedMap, dict[str, str]] | None:
         return None
     if not decoupled:
         # With coupled doors the log writes a pair as "a => b" when b is blocked as an exit (create_door_spoiler in
-        # DoorShuffle.py). The pair is still joined both ways in the ROM, and SeedMap.links needs both to keep it
+        # DoorShuffle.py). The pair is still joined both ways in the ROM. SeedMap.links keeps a pair when each door
+        # leads to the other, or when b is one of the doors that never lead back
         for a, b in one_way:
             if b not in sources:
                 leads[b] = a

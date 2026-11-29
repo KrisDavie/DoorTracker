@@ -4,7 +4,7 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
 from PySide6.QtGui import QTransform
 from PySide6.QtTest import QTest
 
-from gui.Doors.rooms import DOORS
+from gui.Doors.rooms import DOORS, SUPERTILES
 from gui.qt.graph_page import CountsItem, DoorsItem, Hit, IconItem, PlayerItem
 from support import grow, open_doors, positions
 
@@ -147,6 +147,30 @@ def test_the_player_marker_is_hidden_when_there_is_no_player(window, app):
     assert page._player.isVisible()
     page.clear_player()
     assert not page._player.isVisible()
+
+
+def test_the_player_marker_follows_an_arrival_in_another_part_of_a_split_supertile(window, app):
+    window.select_dungeon("Turtle_Rock")
+    page = window.pages["Turtle_Rock"]
+    model = page.model
+    tile = next(tile for tile, record in SUPERTILES.items() if record.dungeon == "Turtle_Rock" and len(record.parts) > 1)
+    first, second = (SUPERTILES[tile].parts[part][0] for part in (0, 1))
+    model.add_tile(tile, has_been_lit=True)
+    # An icon on a door of each part has both parts drawn
+    model.annotate(first, "Checkmark", [])
+    model.annotate(second, "Checkmark", [])
+    page.rebuild()
+    here, there = model.rooms.node(first), model.rooms.node(second)
+    assert here != there and {here, there} <= set(page._rooms)
+    # The two parts are drawn apart
+    model.pos[there] = [model.pos[here][0] + 300, model.pos[here][1]]
+    page._arrived(first, False)
+    page.auto_draw_player(DOORS[first].x * 512, DOORS[first].y * 512, tile)
+    assert model.player is not None and model.player.node == here
+    before = page._player.pos()
+    page._arrived(second, False)
+    assert model.player.node == there
+    assert page._player.pos().x() == before.x() + 300
 
 
 def test_the_arrow_on_the_tab_of_the_players_dungeon_moves_no_tab(window, app):
