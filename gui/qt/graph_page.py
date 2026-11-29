@@ -1800,6 +1800,8 @@ class GraphPage(QWidget):
         elif self.model.located is not None and self.model.located not in self._rooms:
             self.redraw_canvas()
         else:
+            # arrive() can move the player to another part of a split supertile
+            self._place_player()
             self.scene.update()
 
     def show_seed(self, links: list[tuple[str, str]], entrances: dict[str, str], marks: Mapping[str, str] | None = None) -> None:

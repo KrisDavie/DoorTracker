@@ -639,20 +639,35 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------------- files
 
-    def load_file(self, file: str | None = None) -> None:
+    def load_file(self, file: str | None = None) -> bool:
+        """Open a tracker file or a spoiler log, asking for the file if none is given. Returns whether a map was
+        loaded: False leaves the window as it was."""
         if file is None:
             file, _ = QFileDialog.getOpenFileName(self, "Open Tracker Data", ".", "Yaml Files (*.yaml *.yml);;All Files (*)")
         if not file:
-            return
+            return False
         spoiled = None
-        with open(file, mode="r") as fh:
-            try:
-                data: dict[str, Any] = yaml.safe_load(fh)
-            except Exception:
-                # Not a tracker file: a spoiler log. Every tab starts empty, then shows the log's map
-                fh.seek(0)
-                spoiled = spoiler.read(fh)
-                data = {name: {} for name in self.pages}
+        try:
+            with open(file, mode="r") as fh:
+                text = fh.read()
+        except UnicodeDecodeError:
+            text = None  # not a text file
+        try:
+            data = None if text is None else yaml.safe_load(text)
+        except yaml.YAMLError:
+            data = None
+        # A tracker file is a mapping with the tabs in it: tracker_data writes every one
+        if not (isinstance(data, dict) and any(key in self.pages or key == "Agahnims_Tower" for key in data)):
+            # A spoiler log starts every tab empty, then shows the log's map
+            spoiled = None if text is None else spoiler.read(text.splitlines())
+            if spoiled is None:
+                QMessageBox.warning(
+                    self,
+                    "File not opened",
+                    f"{file}\n\nNeither a tracker file nor a spoiler log the tracker can read: it needs a Doors section and one player.",
+                )
+                return False
+            data = {name: {} for name in self.pages}
         seed = data.get("seed_hash")
         if seed is not None and self._game_seed is not None and seed != self._game_seed:
             # Left to the tracker, the map would be put away again at the next reading, for the game's own
@@ -665,7 +680,7 @@ class MainWindow(QMainWindow):
                 CANCEL,
             )
             if answer != DISCONNECT:
-                return
+                return False
             self.stop_tracking()
         if self._save_timer.isActive():
             # The map on screen is about to be replaced: its last changes go to its autosave first
@@ -673,6 +688,7 @@ class MainWindow(QMainWindow):
         self.load_data(data)
         if spoiled is not None:
             self._show_rooms(self.pages.values(), *spoiled)
+        return True
 
     def load_data(self, data: dict[str, Any]) -> None:
         """Show the map a tracker file holds."""
@@ -1145,9 +1161,9 @@ def main():
     window = MainWindow(args, settings_file=folder / "settings.yaml")
     window.show()
     install_interrupt_handler(app, window)
-    if args.tracker_file:
-        window.load_file(args.tracker_file)
-    window.start_autosave(folder, restore=not args.tracker_file)
+    # The last run's map is restored unless a file was given and it loaded
+    loaded = bool(args.tracker_file) and window.load_file(args.tracker_file)
+    window.start_autosave(folder, restore=not loaded)
     if not args.no_autotrack:
         window.start_tracking()
     sys.exit(app.exec())
