@@ -76,7 +76,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "mode": "open",  # one of settings_panel.MODES
     "boss_shuffle": False,
     "decoupled_doors": False,
-    "vanilla_drops": True,
     "enemy_shuffle": False,
     "pottery_mode": "none",  # one of checks.POTTERY
     "enemy_drop_mode": "none",  # one of checks.ENEMY_DROPS
@@ -86,7 +85,11 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Experimental menu
     "circle_repulsion": False,
     "show_repulsion": False,
+    # No control, and a saved value is not read: no seed moves where a hole lands (link_doors_prep in the
+    # randomizer's DoorShuffle.py)
+    "vanilla_drops": True,
 }
+UNREAD_SETTINGS = {"vanilla_drops"}
 # The Seed panel's boxes for what is held like an item: option -> the item
 HELD_OPTIONS = {"swordless": SWORDLESS}
 
@@ -98,7 +101,7 @@ def read_settings(file: Path) -> dict[str, Any]:
         raise ValueError("not a list of settings")
     settings = {}
     for name, value in saved.items():
-        if name not in DEFAULT_SETTINGS:
+        if name not in DEFAULT_SETTINGS or name in UNREAD_SETTINGS:
             continue
         default = DEFAULT_SETTINGS[name]
         if isinstance(default, bool):

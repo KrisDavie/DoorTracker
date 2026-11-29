@@ -49,7 +49,6 @@ PANELS: dict[str, list[list[tuple[str, list[Option | Buttons]]]]] = {
                     Option("swordless", "Swordless"),
                     Option("boss_shuffle", "Boss Shuffle", "Off: each boss room has its own boss"),
                     Option("decoupled_doors", "Decoupled Doors"),
-                    Option("vanilla_drops", "Drops Are Not Shuffled"),
                     Option("enemy_shuffle", "Enemy Shuffle", "Each kill room shows its enemies, to pick the kind of each"),
                     Option("pottery_mode", "Pottery", "Each room counts down its pots that are checks", choices=POTTERY),
                     Option("enemy_drop_mode", "Enemy Drops", "Each room counts down its enemies' drops that are checks", choices=ENEMY_DROPS),
