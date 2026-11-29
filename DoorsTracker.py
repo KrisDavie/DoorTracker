@@ -23,6 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
+    QStackedWidget,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -42,6 +43,7 @@ from gui.Doors.layout import REPEL_RANGE
 from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, events_held, items_held, small_keys
 from gui.qt.graph_page import Assets, GraphPage
 from gui.qt.settings_panel import OPTIONS, SettingsPanels, in_range
+from gui.qt.tab_rows import TabRows
 
 WINDOW_SIZES = {"small": (1064, 632), "medium": (1588, 888), "large": (2088, 1144)}
 TITLE = "Janker Door Tracker"
@@ -379,12 +381,16 @@ class MainWindow(QMainWindow):
         for name, option in OPTIONS.items():
             if option.slider:
                 self.settings[name] = in_range(option, self.settings[name])
-        self.tabs = QTabWidget()
+        # A tab for each dungeon, and under them the page of the one picked
+        self.tab_bar = TabRows()
+        self.tabs = QStackedWidget()
+        self.tab_bar.current_changed.connect(self.tabs.setCurrentIndex)
         central = self._central = QWidget()
         column = QVBoxLayout(central)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
         column.addWidget(self._build_status_row())
+        column.addWidget(self.tab_bar)
         column.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
         # The Seed and View panels are over the top right corner of the map, in whichever tab is shown: what they
@@ -396,11 +402,11 @@ class MainWindow(QMainWindow):
                 continue
             page = GraphPage(self, world, self.assets, use_gl=not args.no_gl)
             self.pages[dungeon] = page
-            self.tabs.addTab(page, dungeon.replace("_", " "))
+            self.tabs.addWidget(page)
+            self.tab_bar.add_tab(dungeon.replace("_", " "))
         # The tab of the dungeon the player is in has an arrow. Every other tab has the arrow's space, so that no
         # tab moves when the arrow does
-        self.tabs.setIconSize(TAB_ARROW)
-        self._tab_arrow, self._no_tab_arrow = tab_arrows(self.tabs.palette().color(QPalette.ColorRole.WindowText))
+        self._tab_arrow, self._no_tab_arrow = tab_arrows(self.tab_bar.palette().color(QPalette.ColorRole.WindowText))
         self.highlight_dungeon(None)
         if self.settings["tab"] in self.pages:
             self.select_dungeon(self.settings["tab"])
@@ -409,7 +415,7 @@ class MainWindow(QMainWindow):
 
     def _place_panels(self) -> None:
         """Keep the Seed and View panels at the top right corner of the map."""
-        page = self.tabs.currentWidget()
+        page = self.current_page()
         self.panels.place(page.mapTo(self._central, QPoint(page.width(), 0)))
         self.panels.raise_()
 
@@ -1098,11 +1104,10 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._force_tracking)
 
     def highlight_dungeon(self, name: str | None) -> None:
-        for dungeon, page in self.pages.items():
-            self.tabs.setTabIcon(self.tabs.indexOf(page), self._tab_arrow if dungeon == name else self._no_tab_arrow)
+        self.tab_bar.set_icons(TAB_ARROW, [self._tab_arrow if dungeon == name else self._no_tab_arrow for dungeon in self.pages])
 
     def select_dungeon(self, name: str) -> None:
-        self.tabs.setCurrentWidget(self.pages[name])
+        self.tab_bar.set_current(list(self.pages).index(name))
 
     # ---------------------------------------------------------------------- SNI
 
