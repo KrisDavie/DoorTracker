@@ -29,15 +29,24 @@ class Option:
     slider: tuple[int, int, int] | None = None  # (lowest step, highest step, steps per unit of the setting)
 
 
-# Panel -> its columns, each a list of (heading, options)
-PANELS: dict[str, list[list[tuple[str, list[Option]]]]] = {
+@dataclass(frozen=True)
+class Buttons:
+    """A row of buttons, each (name, label). They act on the tab shown."""
+
+    buttons: tuple[tuple[str, str], ...]
+
+
+# The randomizer's values for its Mode setting, each with its name for it
+MODES = (("open", "Open"), ("standard", "Standard"), ("inverted", "Inverted"))
+# Panel -> its columns, each a list of (heading, rows)
+PANELS: dict[str, list[list[tuple[str, list[Option | Buttons]]]]] = {
     "Seed": [
         [
             (
                 "",
                 [
+                    Option("mode", "Mode", "A standard seed's rules for the escape hold until Zelda is delivered", choices=MODES),
                     Option("swordless", "Swordless"),
-                    Option("standard", "Standard", "Until Zelda is delivered"),
                     Option("boss_shuffle", "Boss Shuffle", "Off: each boss room has its own boss"),
                     Option("decoupled_doors", "Decoupled Doors"),
                     Option("vanilla_drops", "Drops Are Not Shuffled"),
@@ -69,20 +78,23 @@ PANELS: dict[str, list[list[tuple[str, list[Option]]]]] = {
                     Option("follow_player", "Follow player"),
                     Option("spacing", "Spacing", slider=(10, 200, 1)),
                     Option("dead_end_pull", "Dead-end pull", slider=(10, 40, 10)),
+                    Buttons((("fit", "Fit"), ("relayout", "Re-layout"))),
                 ],
             )
         ],
     ],
 }
-OPTIONS = {option.name: option for columns in PANELS.values() for column in columns for _heading, options in column for option in options}
+OPTIONS = {
+    row.name: row for columns in PANELS.values() for column in columns for _heading, rows in column for row in rows if isinstance(row, Option)
+}
 
 STYLE = f"""
 #body {{ background: {PANEL_COLOUR}; border-bottom-left-radius: {CORNER}px; }}
-QPushButton {{
+QPushButton[tab="true"] {{
     background: {PANEL_COLOUR}; color: {FAINT_COLOUR}; border: none; padding: 3px 12px;
     border-bottom-left-radius: {CORNER}px; border-bottom-right-radius: {CORNER}px;
 }}
-QPushButton[open="true"] {{ color: {TEXT_COLOUR}; border-radius: 0; }}
+QPushButton[tab="true"][open="true"] {{ color: {TEXT_COLOUR}; border-radius: 0; }}
 """
 
 
@@ -94,12 +106,14 @@ def in_range(option: Option, value: float) -> float:
 
 
 class SettingsPanels(QWidget):
-    def __init__(self, parent: QWidget, values: Mapping[str, Any], changed: Callable[[str, Any], None]):
+    def __init__(self, parent: QWidget, values: Mapping[str, Any], changed: Callable[[str, Any], None], pressed: Callable[[str], None]):
         """values: each option's value to start with, by its name.
         changed(name, value): a control was used to change its option to this.
+        pressed(name): a button was pressed.
         """
         super().__init__(parent)
         self.changed = changed
+        self.pressed = pressed
         self.setStyleSheet(STYLE)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -112,9 +126,11 @@ class SettingsPanels(QWidget):
         self.tabs: dict[str, QPushButton] = {}
         self.bodies: dict[str, QWidget] = {}
         self.controls: dict[str, QCheckBox | QComboBox | QSlider] = {}  # by option
+        self.buttons: dict[str, QPushButton] = {}  # by name
         for name, columns in PANELS.items():
             tab = QPushButton(name)
             tab.setObjectName(name)
+            tab.setProperty("tab", True)
             tab.setCursor(Qt.CursorShape.PointingHandCursor)
             # A method, not a lambda: Qt would keep a lambda that holds this widget alive, and with it the window
             tab.clicked.connect(self._tab_clicked)
@@ -125,7 +141,7 @@ class SettingsPanels(QWidget):
             self.bodies[name] = body
         self.open(None)
 
-    def _body(self, columns: list[list[tuple[str, list[Option]]]], values: Mapping[str, Any]) -> QWidget:
+    def _body(self, columns: list[list[tuple[str, list[Option | Buttons]]]], values: Mapping[str, Any]) -> QWidget:
         body = QWidget()
         body.setObjectName("body")
         body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -139,37 +155,47 @@ class SettingsPanels(QWidget):
         row.setContentsMargins(10, 8, 12, 10)
         row.setSpacing(18)
         for sections in columns:
-            column = QVBoxLayout()
-            column.setSpacing(5)
-            row.addLayout(column)
-            # Sliders and dropdowns have their label beside them
+            # A slider or a dropdown has its label beside it. A heading or a tick box is as wide as both
             grid = QGridLayout()
             grid.setHorizontalSpacing(8)
             grid.setVerticalSpacing(5)
-            for place, (heading, options) in enumerate(sections):
-                if place:
-                    column.addSpacing(4)
+            row.addLayout(grid)
+            at = 0
+            for place, (heading, rows) in enumerate(sections):
                 if heading:
                     label = QLabel(heading)
                     label.setPalette(faint)
-                    column.addWidget(label)
-                for option in options:
+                    label.setContentsMargins(0, 4 if place else 0, 0, 0)
+                    grid.addWidget(label, at, 0, 1, 2)
+                    at += 1
+                for option in rows:
+                    if isinstance(option, Buttons):
+                        across = QHBoxLayout()
+                        across.setSpacing(4)
+                        for name, text in option.buttons:
+                            button = QPushButton(text)
+                            button.setObjectName(name)
+                            button.clicked.connect(self._pressed)
+                            across.addWidget(button)
+                            self.buttons[name] = button
+                        grid.addLayout(across, at, 0, 1, 2)
+                        at += 1
+                        continue
                     control = self._control(option, values[option.name])
                     control.setObjectName(option.name)
                     control.setToolTip(option.tip)
                     self.controls[option.name] = control
                     if isinstance(control, QCheckBox):
                         control.setPalette(palette)
-                        column.addWidget(control)
+                        grid.addWidget(control, at, 0, 1, 2)
                     else:
                         label = QLabel(option.label)
                         label.setPalette(palette)
                         label.setToolTip(option.tip)
-                        grid.addWidget(label, grid.rowCount(), 0)
-                        grid.addWidget(control, grid.rowCount() - 1, 1)
-            if grid.count():
-                column.addLayout(grid)
-            column.addStretch(1)
+                        grid.addWidget(label, at, 0)
+                        grid.addWidget(control, at, 1)
+                    at += 1
+            grid.setRowStretch(at, 1)
         return body
 
     def _control(self, option: Option, value: Any) -> QCheckBox | QComboBox | QSlider:
@@ -205,6 +231,9 @@ class SettingsPanels(QWidget):
     def _picked(self, index: int) -> None:
         name = self.sender().objectName()
         self.changed(name, OPTIONS[name].choices[index][0])
+
+    def _pressed(self) -> None:
+        self.pressed(self.sender().objectName())
 
     def _tab_clicked(self) -> None:
         name = self.sender().objectName()

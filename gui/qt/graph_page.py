@@ -34,10 +34,8 @@ from PySide6.QtWidgets import (
     QGraphicsPolygonItem,
     QGraphicsScene,
     QGraphicsView,
-    QHBoxLayout,
     QMenu,
     QMessageBox,
-    QPushButton,
     QToolTip,
     QVBoxLayout,
     QWidget,
@@ -51,6 +49,7 @@ from gui.Doors import bosses, kill_rooms
 from gui.Doors.checks import Drop
 from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, LOBBY_REACH, THUMB, Edge, EnemySpot, GraphModel, TileState
 from gui.Doors.layout import LINK_GAP
+from gui.Doors.logic import ZELDA_DELIVERED
 from gui.Doors.rooms import (
     DOORS,
     DUNGEON_BACKGROUNDS,
@@ -1052,22 +1051,12 @@ class GraphPage(QWidget):
         self.view = GraphView(self, use_gl=use_gl)
 
         self.status = top.status
-        # These act on this tab only, so each tab has its own: they float over a corner of the map
-        panel = QWidget(self.view)
-        panel.setAutoFillBackground(True)
-        buttons = QHBoxLayout(panel)
-        buttons.setContentsMargins(3, 3, 3, 3)
-        buttons.setSpacing(3)
-        fit = QPushButton("Fit")
-        fit.clicked.connect(self.fit_view)
-        relayout = QPushButton("Re-layout")
-        relayout.clicked.connect(self.relayout)
-        buttons.addWidget(fit)
-        buttons.addWidget(relayout)
-        panel.adjustSize()
-        # The items held, over the opposite corner; see set_items. Its tab opens and closes it in every tab
+        # The items held, over the bottom right corner of the map; see set_items. Its tab opens and closes it in
+        # every tab
         self.items_panel = ItemsPanel(self.view, self._items_tab_clicked, top.set_held)
         self.items_panel.set_open(top.settings["show_items"])
+        # Only a standard seed has Zelda to deliver
+        self.items_panel.show_slot(ZELDA_DELIVERED, top.settings["mode"] == "standard")
         self._place_items_panel()
         # The View panel's FPS box. The readout is in the row above the tabs: a widget over the map makes the map
         # redraw whenever it changes, which would add to the count
@@ -1119,6 +1108,8 @@ class GraphPage(QWidget):
         elif name == "show_items":
             self.items_panel.set_open(value)
             self._place_items_panel()
+        elif name == "mode":
+            self.items_panel.show_slot(ZELDA_DELIVERED, value == "standard")
         elif name == "show_repulsion":
             if self._reach is not None:
                 self._reach.setVisible(value)

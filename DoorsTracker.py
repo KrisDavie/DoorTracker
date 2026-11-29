@@ -72,7 +72,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "follow_player": False,
     "spacing": float(REPEL_RANGE),
     "dead_end_pull": 2.5,
-    # The Seed panel: what the seed was made with. Swordless and Standard are not here: they are held like items
+    # The Seed panel: what the seed was made with. Swordless is not here: it is held like an item
+    "mode": "open",  # one of settings_panel.MODES
     "boss_shuffle": False,
     "decoupled_doors": False,
     "vanilla_drops": True,
@@ -86,8 +87,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "circle_repulsion": False,
     "show_repulsion": False,
 }
-# The Seed panel's boxes for what is held like an item: option -> (the item, whether holding it ticks the box)
-HELD_OPTIONS = {"swordless": (SWORDLESS, True), "standard": (ZELDA_DELIVERED, False)}
+# The Seed panel's boxes for what is held like an item: option -> the item
+HELD_OPTIONS = {"swordless": SWORDLESS}
 
 
 def read_settings(file: Path) -> dict[str, Any]:
@@ -130,8 +131,8 @@ def read_autosave(file: Path) -> dict[str, Any]:
 
 # What a room counts down, by the save data's table of them -> the setting that says which of them are checks
 COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
-# The items and small keys held on a new map
-NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS, {})
+# The items and small keys held on a new map. Zelda is not delivered: see MainWindow._items_in_play
+NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS - {ZELDA_DELIVERED}, {})
 TAB_ARROW = QSize(8, 10)  # the arrow on the tab of the dungeon the player is in
 # What the Help menu shows
 AI_DISCLOSURE = "<p>This tracker was written with Claude. Sorry about that.</p>"
@@ -388,7 +389,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         # The Seed and View panels are over the top right corner of the map, in whichever tab is shown: what they
         # set is the same in every tab
-        self.panels = SettingsPanels(central, self.settings | self._held_options(), self._panel_changed)
+        self.panels = SettingsPanels(central, self.settings | self._held_options(), self._panel_changed, self._panel_pressed)
         self.pages: dict[str, GraphPage] = {}  # by dungeon, in tab order
         for dungeon, world in dungeon_worlds.items():
             if dungeon in ("Overworld", "Underworld"):
@@ -405,10 +406,18 @@ class MainWindow(QMainWindow):
             self.select_dungeon(self.settings["tab"])
         self.tabs.currentChanged.connect(self._tab_changed)
         self._build_menus()
+        # Every tab starts with what is held, as the saved mode has it
+        self._show_held(*self._held)
+
+    def _items_in_play(self) -> frozenset[str]:
+        """The items held, as the rules are asked about them. Only a standard seed starts with Zelda still to
+        deliver (init_open_mode_sram in the randomizer's Rom.py): in any other she counts as delivered."""
+        items = self._held[0]
+        return items if self.settings["mode"] == "standard" else items | {ZELDA_DELIVERED}
 
     def _held_options(self) -> dict[str, bool]:
-        """Each of HELD_OPTIONS -> whether its box is ticked, going by what is held."""
-        return {name: (item in self._held[0]) == ticks for name, (item, ticks) in HELD_OPTIONS.items()}
+        """Each of HELD_OPTIONS -> whether its box is ticked."""
+        return {name: item in self._held[0] for name, item in HELD_OPTIONS.items()}
 
     def _place_panels(self) -> None:
         """Keep the Seed and View panels at the top right corner of the map."""
@@ -574,12 +583,16 @@ class MainWindow(QMainWindow):
         """A menu option, named after its setting, was toggled."""
         self.set_option(self.sender().objectName(), checked)
 
+    def _panel_pressed(self, name: str) -> None:
+        """A button of the View panel was pressed. It acts on the tab shown."""
+        {"fit": self._fit, "relayout": self._relayout}[name]()
+
     def _panel_changed(self, name: str, value: Any) -> None:
         """A control of the Seed or View panel was used to change its option."""
         if name in HELD_OPTIONS:
-            item, ticks = HELD_OPTIONS[name]
+            item = HELD_OPTIONS[name]
             items, keys = self._held
-            self.set_held(items | {item} if value == ticks else items - {item}, keys)
+            self.set_held(items | {item} if value else items - {item}, keys)
         else:
             self.set_option(name, value)
 
@@ -631,6 +644,9 @@ class MainWindow(QMainWindow):
             action.blockSignals(False)
         if name == "show_fps":
             self.fps_label.setVisible(bool(value))
+        elif name == "mode":
+            # The mode says whether Zelda counts as delivered
+            self._show_held(*self._held)
         for page in self.pages.values():
             page.option_changed(name)
         if name in COUNTED.values():
@@ -941,6 +957,9 @@ class MainWindow(QMainWindow):
             # This also puts back any check clicked on the map that the game does not agree with
             self._set_collected(collected)
         items = items_held(memory["items"]) | events_held(memory["room"]) | settings_held(memory["swamp_patch"])
+        if ZELDA_DELIVERED not in items and self.settings["mode"] != "standard":
+            # Only a standard seed starts with Zelda still to deliver
+            self.set_option("mode", "standard")
         held = items, small_keys(memory["items"], memory["dungeon"][0])
         if held != self._held:
             # This also puts back anything clicked in the items panel that the game does not agree with
@@ -992,7 +1011,7 @@ class MainWindow(QMainWindow):
         for name, ticked in self._held_options().items():
             self.panels.show_value(name, ticked)
         for page in self.pages.values():
-            page.set_items(items, small_keys)
+            page.set_items(self._items_in_play(), small_keys)
 
     def new_map(self) -> None:
         """File -> New: an empty map that belongs to no seed."""

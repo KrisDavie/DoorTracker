@@ -1,6 +1,8 @@
 """Options kept between launches."""
 
 import pytest
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
 import DoorsTracker
@@ -63,17 +65,39 @@ def test_each_panel_is_opened_by_its_tab_at_the_top_right_corner_of_the_map(wind
     assert corner() == page.mapTo(window, page.rect().topRight()) != at
 
 
-def test_swordless_and_standard_are_held_like_items_and_kept_with_the_map(window):
+def test_swordless_is_held_like_an_item_and_only_a_standard_seed_has_zelda_to_deliver(window):
     controls = window.panels.controls
-    assert not controls["swordless"].isChecked() and not controls["standard"].isChecked()
+    mode = controls["mode"]
+    # Zelda's cell in the items panel, with what else has been done
+    delivered = next(label for slot, label in window.current_page().items_panel.slots if slot.items == (ZELDA_DELIVERED,))
+
+    def in_play():
+        (items,) = {page.model.items for page in window.pages.values()}
+        return items
+
+    # In a seed that is not standard she counts as delivered, and has no cell
+    assert mode.currentText() == "Open" and in_play() == STARTING_ITEMS and delivered.isHidden()
     controls["swordless"].click()
-    controls["standard"].click()
-    items = window.tracker_data()["items"]
-    assert SWORDLESS in items and ZELDA_DELIVERED not in items
-    assert {page.model.items for page in window.pages.values()} == {frozenset(items)}
+    mode.setCurrentIndex(mode.findText("Standard"))
+    assert in_play() == STARTING_ITEMS - {ZELDA_DELIVERED} | {SWORDLESS} and not delivered.isHidden()
+    # Both are kept with the map, as anything held is
+    QTest.mouseClick(delivered, Qt.MouseButton.LeftButton)
+    assert in_play() == STARTING_ITEMS | {SWORDLESS} == frozenset(window.tracker_data()["items"])
     # What is read from a game says, as for anything held
-    window.set_held(STARTING_ITEMS, {})
-    assert not controls["swordless"].isChecked() and not controls["standard"].isChecked()
+    window.set_held(STARTING_ITEMS - {ZELDA_DELIVERED}, {})
+    assert not controls["swordless"].isChecked() and ZELDA_DELIVERED not in in_play()
+    mode.setCurrentIndex(mode.findText("Inverted"))
+    assert in_play() == STARTING_ITEMS and delivered.isHidden()
+
+
+def test_the_view_panels_buttons_fit_and_lay_out_the_tab_shown(window, monkeypatch):
+    done = []
+    page = window.current_page()
+    monkeypatch.setattr(page, "fit_view", lambda: done.append("fit"))
+    monkeypatch.setattr(page, "relayout", lambda: done.append("relayout"))
+    for name in ("fit", "relayout"):
+        window.panels.buttons[name].click()
+    assert done == ["fit", "relayout"]
 
 
 def test_a_menu_option_shows_a_setting_changed_elsewhere(window):
