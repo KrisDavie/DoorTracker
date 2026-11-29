@@ -13,7 +13,7 @@ from gui.Doors import seed_settings
 from gui.Doors.graph_model import DoorState
 from gui.Doors.logic import ZELDA_DELIVERED
 from gui.Doors.rooms import DOORS
-from gui.qt.settings_panel import LIGHT
+from gui.qt.settings_panel import LIGHT, LIGHT_GAP
 
 TAB = "Turtle_Rock"
 
@@ -147,7 +147,7 @@ def test_the_tracking_panel_turns_tracking_on_and_off_and_its_tab_has_a_light_fo
 
     def light():
         tab = panels.tabs["Tracking"]
-        return tab.icon().pixmap(tab.iconSize()).toImage().pixelColor(LIGHT // 2, LIGHT // 2).name()
+        return tab.icon().pixmap(tab.iconSize()).toImage().pixelColor(LIGHT_GAP + LIGHT // 2, LIGHT // 2).name()
 
     def runs():
         window._pump_asyncio()

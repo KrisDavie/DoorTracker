@@ -336,7 +336,7 @@ class SettingsPanels(QWidget):
             tab.style().polish(tab)
 
     def set_light(self, panel: str, colour: str) -> None:
-        """Show a dot of this colour on a panel's tab."""
+        """Show a dot of this colour on a panel's tab, after its name."""
         scale = 4  # drawn larger than it is shown, which keeps its edge smooth
         # The gap is part of the picture: a button has no setting for the space between its icon and its text
         pixmap = QPixmap((LIGHT + LIGHT_GAP) * scale, LIGHT * scale)
@@ -345,9 +345,11 @@ class SettingsPanels(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(QColor(colour))
-        painter.drawEllipse(0, 0, LIGHT * scale, LIGHT * scale)
+        painter.drawEllipse(LIGHT_GAP * scale, 0, LIGHT * scale, LIGHT * scale)
         painter.end()
         tab = self.tabs[panel]
+        # A button's icon is before its text. Laid out right to left, that is after it
+        tab.setLayoutDirection(Qt.LayoutDirection.RightToLeft)
         tab.setIcon(QIcon(pixmap))
         tab.setIconSize(QSize(LIGHT + LIGHT_GAP, LIGHT))
 
