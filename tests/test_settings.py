@@ -1,15 +1,19 @@
 """Options kept between launches."""
 
+import asyncio
+
 import pytest
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
 import DoorsTracker
+import sni_tracker
 from gui.Doors import seed_settings
 from gui.Doors.graph_model import DoorState
 from gui.Doors.logic import ZELDA_DELIVERED
 from gui.Doors.rooms import DOORS
+from gui.qt.settings_panel import LIGHT
 
 TAB = "Turtle_Rock"
 
@@ -130,23 +134,64 @@ def test_the_view_panels_buttons_fit_and_lay_out_the_tab_shown(window, monkeypat
     assert done == ["fit", "relayout"]
 
 
-def test_the_tracking_panel_stops_and_starts_tracking_picks_a_device_and_reveals(window, monkeypatch):
+def test_the_tracking_panel_turns_tracking_on_and_off_and_its_tab_has_a_light_for_it(window, monkeypatch):
+    started = []  # the device each run of the tracker was asked for
+
+    async def probe(ui, args, forced_autotrack=False, device=None):
+        started.append(device)
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(sni_tracker, "sni_probe", probe)
+    panels = window.panels
+    box, devices, refresh = panels.boxes["tracking"], panels.dropdowns["device"], panels.buttons["refresh_devices"]
+
+    def light():
+        tab = panels.tabs["Tracking"]
+        return tab.icon().pixmap(tab.iconSize()).toImage().pixelColor(LIGHT // 2, LIGHT // 2).name()
+
+    def runs():
+        window._pump_asyncio()
+        return started
+
+    assert not box.isChecked() and light() == DoorsTracker.LIGHT_OFF and not refresh.isEnabled()
+    box.click()
+    assert runs() == [None] and box.isChecked() and light() == DoorsTracker.LIGHT_WAITING
+    window.lost = True
+    assert light() == DoorsTracker.LIGHT_LOST
+    window.lost = False
+    window.connected = True
+    assert light() == DoorsTracker.LIGHT_READING
+
+    # The Device dropdown lists what the tracker found and shows the one in use. Filling it picks nothing
+    assert devices.currentText() == "" and not devices.isEnabled()
+    window.set_devices(["fake://snes", "fake://other"], "fake://other")
+    assert devices.currentText() == "fake://other" and devices.isEnabled() and runs() == [None]
+    # Picking another starts again with it
+    QTest.keyClick(devices, Qt.Key.Key_Up)
+    assert runs() == [None, "fake://snes"] and light() == DoorsTracker.LIGHT_WAITING
+    panels.buttons["reconnect"].click()
+    assert len(runs()) == 3 and box.isChecked()
+    # The refresh button has the tracker list them again
+    refresh.click()
+    assert window.devices_wanted
+
+    # With tracking off there is no list to pick from or to refresh
+    box.click()
+    assert window.sni_task is None and not box.isChecked() and light() == DoorsTracker.LIGHT_OFF
+    assert not devices.isEnabled() and not refresh.isEnabled()
+    # Tracking that is started by something else ticks the box
+    window.start_tracking()
+    assert box.isChecked()
+    window.stop_tracking()
+    window._pump_asyncio()
+
+
+def test_the_tracking_panel_has_the_reveal_options_and_the_cheat(window, monkeypatch):
     done = []
-    monkeypatch.setattr(window, "stop_tracking", lambda: done.append("stop"))
-    monkeypatch.setattr(window, "start_tracking", lambda **how: done.append(("start", how)))
     monkeypatch.setattr(window, "_reveal_all", lambda: done.append("cheat"))
-    buttons, controls = window.panels.buttons, window.panels.controls
-    for name in ("stop_tracking", "reconnect", "reveal_all"):
-        buttons[name].click()
-    assert done == ["stop", ("start", {}), "cheat"]
-
-    # The Devices button's menu lists what the tracker found
-    window.set_devices(["fake://snes"])
-    (device,) = buttons["devices"].menu().actions()
-    device.trigger()
-    assert done[-1] == ("start", {"device": "fake://snes"})
-
-    controls["map_reveals"].click()
+    window.panels.buttons["reveal_all"].click()
+    assert done == ["cheat"]
+    window.panels.controls["map_reveals"].click()
     assert window.settings["map_reveals"] and not window.settings["compass_reveals"]
 
 

@@ -149,8 +149,10 @@ class TrackerPage(Protocol):
 class TrackerUI(Protocol):
     """What the tracker needs from the window."""
 
-    device: str | None
+    device: str | None  # the one last read from, which is picked again if SNI still lists it
+    devices_wanted: bool  # the window wants set_devices called with SNI's list as it is now
     connected: bool  # reading from a device through SNI
+    lost: bool  # the last try to reach SNI or the device failed, and SNI has not answered since
 
     @property
     def seed_map_wanted(self) -> bool: ...  # the window has a use for seed_map_read
@@ -160,7 +162,7 @@ class TrackerUI(Protocol):
 
     def set_title(self, text: str) -> None: ...
 
-    def set_devices(self, uris: list[str]) -> None: ...
+    def set_devices(self, uris: list[str], current: str | None) -> None: ...  # what SNI lists, and the one in use
 
     def race_rom_warning(self) -> None: ...
 
@@ -231,6 +233,7 @@ async def sni_probe(ui: TrackerUI, args: argparse.Namespace, forced_autotrack: b
                 print(f"Auto-tracking lost its connection: {details}")
                 last_error = details
             ui.set_title(f"Janker Door Tracker -Reconnecting... ({details.split(chr(59))[0][:70]})")
+            ui.lost = True
         finally:
             ui.connected = False
             await channel.close()
@@ -248,18 +251,18 @@ async def _sni_session(
     stub = sni.DevicesStub(channel)
     while True:
         response = await stub.ListDevices(sni_pb2.DevicesRequest(kinds=""))
-        if len(response.devices) > 0:
+        ui.lost = False
+        ui.devices_wanted = False
+        uris = [found.uri for found in response.devices]
+        if uris:
             break
-        else:
-            ui.set_title("Janker Door Tracker -Waiting for devices...")
-            await asyncio.sleep(1)
-    ui.set_devices([_device.uri for _device in response.devices])
-
-    if device and device in [x.uri for x in response.devices]:
-        dev_uri = device
-    else:
-        dev_uri = response.devices[0].uri
+        # The window is told of an empty list too: the device it last listed has gone
+        ui.set_devices([], None)
+        ui.set_title("Janker Door Tracker -Waiting for devices...")
+        await asyncio.sleep(1)
+    dev_uri = device if device is not None and device in uris else uris[0]
     ui.device = dev_uri
+    ui.set_devices(uris, dev_uri)
     if debug:
         print("Found device: " + response.devices[0].uri)
     dev_addrspace = 0
@@ -287,6 +290,10 @@ async def _sni_session(
     while True:
         try:
             stay = game.stay
+            if ui.devices_wanted:
+                ui.devices_wanted = False
+                response = await stub.ListDevices(sni_pb2.DevicesRequest(kinds=""))
+                ui.set_devices([found.uri for found in response.devices], dev_uri)
             mem_req = sni_pb2.MultiReadMemoryRequest(uri=dev_uri, requests=list(mem_request.values()))
             mem_data = await mem_stub.MultiRead(mem_req)
             data = des_data(mem_request_names, mem_data)

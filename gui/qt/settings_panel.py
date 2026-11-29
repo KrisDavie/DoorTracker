@@ -7,15 +7,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor, QPalette
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
+from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QStyle, QVBoxLayout, QWidget
 
 from gui.Doors.checks import ENEMY_DROPS, POTTERY
 from gui.qt.items_panel import CORNER, PANEL_COLOUR, TEXT_COLOUR
 
 FAINT_COLOUR = "#8c8c96"  # headings, and the tab of a closed panel
 SLIDER_WIDTH = 110
+LIGHT, LIGHT_GAP = 8, 4  # side of the light on a tab, and the space between it and the tab's name
 
 
 @dataclass(frozen=True)
@@ -37,14 +38,23 @@ class Buttons:
 
 
 @dataclass(frozen=True)
-class MenuButton:
-    """A button that opens a menu, which the window gives it."""
+class Dropdown:
+    """A labelled dropdown that is not a setting: the window fills it and listens to it."""
+
+    name: str
+    label: str
+    refresh: str = ""  # the name of a refresh button beside it, if it has one
+
+
+@dataclass(frozen=True)
+class TickBox:
+    """A tick box that is not a setting: the window sets it and listens to it."""
 
     name: str
     label: str
 
 
-Row = Option | Buttons | MenuButton
+Row = Option | Buttons | Dropdown | TickBox
 
 
 # The randomizer's values for its Mode setting, each with its name for it, and for Item Functionality
@@ -118,8 +128,9 @@ PANELS: dict[str, list[list[tuple[str, list[Row]]]]] = {
             (
                 "",
                 [
-                    Buttons((("stop_tracking", "Stop Auto-tracking"), ("reconnect", "Reconnect to SNI"))),
-                    MenuButton("devices", "Devices"),
+                    TickBox("tracking", "Auto-tracking"),
+                    Buttons((("reconnect", "Reconnect to SNI"),)),
+                    Dropdown("device", "Device", refresh="refresh_devices"),
                     Option("map_reveals", "Map Reveals Rooms", "Once a dungeon's map is held, its tab gets its rooms, links and entrances from the game"),
                     Option("compass_reveals", "Compass Reveals Bosses", "Once a dungeon's compass is held, each boss room on its tab shows its boss"),
                     Buttons((("reveal_all", "Cheat: Reveal All Tiles"),)),
@@ -171,6 +182,8 @@ class SettingsPanels(QWidget):
         self.bodies: dict[str, QWidget] = {}
         self.controls: dict[str, QCheckBox | QComboBox | QSlider] = {}  # by option
         self.buttons: dict[str, QPushButton] = {}  # by name
+        self.dropdowns: dict[str, QComboBox] = {}  # by name: the ones that are not settings
+        self.boxes: dict[str, QCheckBox] = {}  # by name: the tick boxes that are not settings
         for name, columns in PANELS.items():
             tab = QPushButton(name)
             tab.setObjectName(name)
@@ -213,10 +226,33 @@ class SettingsPanels(QWidget):
                     grid.addWidget(label, at, 0, 1, 2)
                     at += 1
                 for option in rows:
-                    if isinstance(option, MenuButton):
-                        button = QPushButton(option.label)
-                        grid.addWidget(button, at, 0, 1, 2)
-                        self.buttons[option.name] = button
+                    if isinstance(option, TickBox):
+                        box = QCheckBox(option.label)
+                        box.setPalette(palette)
+                        grid.addWidget(box, at, 0, 1, 2)
+                        self.boxes[option.name] = box
+                        at += 1
+                        continue
+                    if isinstance(option, Dropdown):
+                        label = QLabel(option.label)
+                        label.setPalette(palette)
+                        dropdown = QComboBox()
+                        # As wide as what it lists, whenever that is filled in
+                        dropdown.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+                        across = QHBoxLayout()
+                        across.setSpacing(4)
+                        across.addWidget(dropdown, 1)
+                        if option.refresh:
+                            button = QPushButton()
+                            button.setObjectName(option.refresh)
+                            button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
+                            button.setToolTip("Refresh")
+                            button.clicked.connect(self._pressed)
+                            across.addWidget(button)
+                            self.buttons[option.refresh] = button
+                        grid.addWidget(label, at, 0)
+                        grid.addLayout(across, at, 1)
+                        self.dropdowns[option.name] = dropdown
                         at += 1
                         continue
                     if isinstance(option, Buttons):
@@ -298,6 +334,22 @@ class SettingsPanels(QWidget):
             # A style that goes by a property is only looked up again when asked
             tab.style().unpolish(tab)
             tab.style().polish(tab)
+
+    def set_light(self, panel: str, colour: str) -> None:
+        """Show a dot of this colour on a panel's tab."""
+        scale = 4  # drawn larger than it is shown, which keeps its edge smooth
+        # The gap is part of the picture: a button has no setting for the space between its icon and its text
+        pixmap = QPixmap((LIGHT + LIGHT_GAP) * scale, LIGHT * scale)
+        pixmap.fill(Qt.GlobalColor.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(colour))
+        painter.drawEllipse(0, 0, LIGHT * scale, LIGHT * scale)
+        painter.end()
+        tab = self.tabs[panel]
+        tab.setIcon(QIcon(pixmap))
+        tab.setIconSize(QSize(LIGHT + LIGHT_GAP, LIGHT))
 
     def show_value(self, name: str, value: Any) -> None:
         """Show an option's value, changed by something other than its control."""

@@ -221,6 +221,74 @@ def test_the_stairs_inside_a_room_are_not_a_door_passed(window, app, monkeypatch
     assert model.player.node == model.real_rooms.node("Eastern Cannonball N")
 
 
+def test_a_failed_try_is_a_lost_connection_until_sni_answers(window, app, monkeypatch):
+    lost = []  # whether the connection was lost, at the start of each try
+
+    class Channel:
+        async def close(self):
+            pass
+
+    async def session(ui, *rest):
+        lost.append(ui.lost)
+        if len(lost) == 1:
+            raise OSError("no SNI")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sni_tracker.grpc.aio, "insecure_channel", lambda address: Channel())
+        patched.setattr(sni_tracker, "_sni_session", session)
+        patched.setattr(sni_tracker, "RETRY_SECONDS", 0)
+        asyncio.run(sni_tracker.sni_probe(window, argparse.Namespace(port=0, debug=False)))
+    assert lost == [False, True] and window.lost
+
+    # A session's first answer from SNI ends it
+    tile, door = door_facing("No")
+    play(window, app, monkeypatch, [("reading", reading(tile, door["x"], door["y"]))])
+    assert not window.lost
+
+
+def test_the_window_is_told_when_the_device_it_listed_has_gone(window, monkeypatch):
+    window.set_devices(["fake://snes"], "fake://snes")
+    asked = []
+
+    class Devices:
+        def __init__(self, channel):
+            pass
+
+        async def ListDevices(self, request):
+            asked.append(request)
+            if len(asked) > 1:
+                raise PlaybackOver()
+            return Reply(devices=[])
+
+    async def at_once(seconds):
+        pass
+
+    async def session():
+        try:
+            await sni_tracker._sni_session(window, argparse.Namespace(debug=False), None, False, None, {"in_dungeon": False})
+        except PlaybackOver:
+            pass
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sni_tracker.sni, "DevicesStub", Devices)
+        patched.setattr(sni_tracker.asyncio, "sleep", at_once)
+        asyncio.run(session())
+    assert window.device_list.count() == 0
+
+
+def test_the_devices_are_listed_again_when_the_window_wants_them(window, app, monkeypatch):
+    told = []
+    monkeypatch.setattr(window, "set_devices", lambda uris, current: told.append((uris, current)))
+    tile, door = door_facing("No")
+
+    def want():
+        window.devices_wanted = True
+
+    play(window, app, monkeypatch, [(f"reading {k}", reading(tile, door["x"], door["y"])) for k in range(3)], during_check_read=want)
+    # Once when the session began, and once more for the asking
+    assert told == [(["fake://snes"], "fake://snes")] * 2 and not window.devices_wanted
+
+
 def test_the_tracker_stops_when_the_window_says_to_disconnect(window, app, monkeypatch):
     monkeypatch.setattr(window, "seed_seen", lambda seed_hash: False)
     tile, door = door_facing("No")

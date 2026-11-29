@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
-    QMenu,
     QMessageBox,
     QStackedWidget,
     QTabWidget,
@@ -136,6 +135,9 @@ COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
 # The items and small keys held on a new map
 NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS, {})
 TAB_ARROW = QSize(8, 10)  # the arrow on the tab of the dungeon the player is in
+# The light on the Tracking tab: auto-tracking is off, cannot reach SNI or the device, is waiting for a device, or is
+# reading one
+LIGHT_OFF, LIGHT_LOST, LIGHT_WAITING, LIGHT_READING = "#8c8c96", "#d04848", "#e0c040", "#40c060"
 # What the Help menu shows
 AI_DISCLOSURE = "<p>This tracker was written with Claude. Sorry about that.</p>"
 CREDITS = (
@@ -365,8 +367,10 @@ class MainWindow(QMainWindow):
         # restoreGeometry returns False for bytes that are not a geometry
         if not (geometry and self.restoreGeometry(QByteArray.fromHex(geometry.encode()))):
             self.resize(*WINDOW_SIZES[args.size or "medium"])
-        self.device: str | None = None
+        self.device: str | None = None  # the one the auto-tracker last read from
+        self.devices_wanted = False  # the Device list's refresh button was pressed: the auto-tracker lists them again
         self._connected = False
+        self._lost = False
         self._game_seed: str | None = None  # the seed of the game being read, once the auto-tracker has said
         self._game_drops: dict[str, bytes] | None = None  # see drop_checks_read
         self.cheat_wanted = False  # the cheat was asked for, and has not been done yet
@@ -395,9 +399,14 @@ class MainWindow(QMainWindow):
         # what they set is the same in every tab. They share the pages' place in the layout, which keeps them in
         # its corner
         self.panels = SettingsPanels(self.settings, self.set_option, self._panel_pressed)
-        self.devices_menu = QMenu(self)
-        self.panels.buttons["devices"].setMenu(self.devices_menu)
-        self.set_devices([])
+        self.tracking_box = self.panels.boxes["tracking"]
+        # clicked, not toggled: only a tick made by hand
+        self.tracking_box.clicked.connect(self._tracking_clicked)
+        self.device_list = self.panels.dropdowns["device"]
+        self.device_list.setPlaceholderText("No Devices")
+        # Only a pick made by hand: filling the list is not one
+        self.device_list.activated.connect(self._device_picked)
+        self._show_tracking()
         over = QGridLayout()
         over.addWidget(self.tabs, 0, 0)
         over.addWidget(self.panels, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
@@ -452,9 +461,20 @@ class MainWindow(QMainWindow):
     @connected.setter
     def connected(self, connected: bool) -> None:
         self._connected = connected
+        self._show_tracking()
         if not connected:
             self._game_seed = None  # the next game read need not be the same one
             self._game_drops = None
+
+    @property
+    def lost(self) -> bool:
+        """The auto-tracker's last try to reach SNI or the device failed, and SNI has not answered since."""
+        return self._lost
+
+    @lost.setter
+    def lost(self, lost: bool) -> None:
+        self._lost = lost
+        self._show_tracking()
 
     def _open(self) -> None:
         self.load_file()
@@ -535,13 +555,37 @@ class MainWindow(QMainWindow):
         {
             "fit": self._fit,
             "relayout": self._relayout,
-            "stop_tracking": self.stop_tracking,
             "reconnect": self._reconnect,
+            "refresh_devices": self._refresh_devices,
             "reveal_all": self._reveal_all,
         }[name]()
 
-    def _device_picked(self) -> None:
-        self.start_tracking(device=self.sender().objectName())
+    def _tracking_clicked(self, on: bool) -> None:
+        if on:
+            self.start_tracking()
+        else:
+            self.stop_tracking()
+
+    def _refresh_devices(self) -> None:
+        self.devices_wanted = True
+
+    def _show_tracking(self) -> None:
+        """Show whether auto-tracking is on, in the Tracking panel's tick box and the light on its tab. The devices
+        are only listed, and can only be picked from, while it is."""
+        on = self.sni_task is not None
+        self.tracking_box.setChecked(on)
+        self.device_list.setEnabled(on and self.device_list.count() > 0)
+        self.panels.buttons["refresh_devices"].setEnabled(on)
+        if not on:
+            colour = LIGHT_OFF
+        elif self.connected:
+            colour = LIGHT_READING
+        else:
+            colour = LIGHT_LOST if self.lost else LIGHT_WAITING
+        self.panels.set_light("Tracking", colour)
+
+    def _device_picked(self, place: int) -> None:
+        self.start_tracking(device=self.device_list.itemText(place))
 
     def _force_tracking(self) -> None:
         self.start_tracking(forced=True, device=self.device)
@@ -1030,14 +1074,12 @@ class MainWindow(QMainWindow):
     def set_title(self, text: str) -> None:
         self.setWindowTitle(text)
 
-    def set_devices(self, uris: list[str]) -> None:
-        self.devices_menu.clear()
-        if not uris:
-            self.devices_menu.addAction("No Devices...").setEnabled(False)
-        for uri in uris:
-            action = self.devices_menu.addAction(uri)
-            action.setObjectName(uri)
-            action.triggered.connect(self._device_picked)
+    def set_devices(self, uris: list[str], current: str | None) -> None:
+        self.device_list.clear()
+        self.device_list.addItems(uris)
+        # None of them, if the one in use is no longer listed
+        self.device_list.setCurrentIndex(self.device_list.findText(current or ""))
+        self._show_tracking()
 
     def race_rom_warning(self) -> None:
         box = QMessageBox(self)
@@ -1076,6 +1118,7 @@ class MainWindow(QMainWindow):
             self._pump.timeout.connect(self._pump_asyncio)
             self._pump.start()
         self.sni_task = self.loop.create_task(sni_probe(self, self.args, forced_autotrack=forced, device=device))
+        self.lost = False
 
     def stop_tracking(self) -> None:
         if self.sni_task is not None:
@@ -1083,6 +1126,7 @@ class MainWindow(QMainWindow):
             self.sni_task = None
             self.connected = False
             self.setWindowTitle(f"{TITLE} - Auto-tracking disabled")
+        self._show_tracking()
 
     def _pump_asyncio(self):
         """Run pending asyncio callbacks once, from the Qt timer."""
@@ -1095,6 +1139,7 @@ class MainWindow(QMainWindow):
         if self.sni_task is not None and self.sni_task.done() and not self.sni_task.cancelled():
             error = self.sni_task.exception()
             self.sni_task = None
+            self._show_tracking()
             if error is not None:
                 print(f"Auto-tracking stopped: {error!r}")
                 self.setWindowTitle(f"{TITLE} - Auto-tracking stopped (is SNI running?)")
