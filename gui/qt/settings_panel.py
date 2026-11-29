@@ -1,6 +1,6 @@
-"""The Seed and View panels: the window's settings, over the top right corner of the map. Each has a tab that opens
-and closes it, and one is open at a time. There is one of each for the window, as the settings are the same in
-every dungeon's tab. The window's layout keeps them in that corner.
+"""The Seed, View and Tracking panels: the window's settings, over the top right corner of the map. Each has a tab
+that opens and closes it, and one is open at a time. There is one of each for the window, as the settings are the
+same in every dungeon's tab. The window's layout keeps them in that corner.
 """
 
 from collections.abc import Callable, Mapping
@@ -31,16 +31,35 @@ class Option:
 
 @dataclass(frozen=True)
 class Buttons:
-    """A row of buttons, each (name, label). They act on the tab shown."""
+    """A row of buttons, each (name, label)."""
 
     buttons: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
+class MenuButton:
+    """A button that opens a menu, which the window gives it."""
+
+    name: str
+    label: str
+
+
+Row = Option | Buttons | MenuButton
 
 
 # The randomizer's values for its Mode setting, each with its name for it, and for Item Functionality
 MODES = (("open", "Open"), ("standard", "Standard"), ("inverted", "Inverted"))
 ITEM_FUNCTIONALITY = (("normal", "Normal"), ("hard", "Hard"), ("expert", "Expert"))
+# What pushes blocks apart: each room's outline, or one circle around each block
+REPULSION = (("rooms", "Rooms"), ("circles", "Circles"))
+SHOW_REPULSION_TIP = (
+    "Draw what pushes blocks apart. Two blocks push when the same kind of outline overlaps.\n"
+    "Solid: the push between rooms, which reaches as far as the Spacing slider says.\n"
+    "Dashed: the circles of Circles repulsion. They carry the slider's reach, and the rooms only push at close range.\n"
+    "Hatched: a pinned block, which pushes but is not moved."
+)
 # Panel -> its columns, each a list of (heading, rows)
-PANELS: dict[str, list[list[tuple[str, list[Option | Buttons]]]]] = {
+PANELS: dict[str, list[list[tuple[str, list[Row]]]]] = {
     "Seed": [
         [
             (
@@ -60,7 +79,16 @@ PANELS: dict[str, list[list[tuple[str, list[Option | Buttons]]]]] = {
     ],
     "View": [
         [
-            ("Show", [Option("show_all_doors", "All Doors"), Option("show_checks", "Checks"), Option("labels", "Labels"), Option("show_fps", "FPS")]),
+            (
+                "Show",
+                [
+                    Option("show_all_doors", "All Doors"),
+                    Option("show_checks", "Checks"),
+                    Option("labels", "Labels"),
+                    Option("show_fps", "FPS"),
+                    Option("show_repulsion", "Repulsion", SHOW_REPULSION_TIP),
+                ],
+            ),
             (
                 "Rooms",
                 [
@@ -79,10 +107,25 @@ PANELS: dict[str, list[list[tuple[str, list[Option | Buttons]]]]] = {
                     Option("follow_player", "Follow player"),
                     Option("spacing", "Spacing", slider=(10, 200, 1)),
                     Option("dead_end_pull", "Dead-end pull", slider=(10, 40, 10)),
+                    Option("repulsion", "Repulsion", "Circles: each block repels as one circle around all its rooms", choices=REPULSION),
                     Buttons((("fit", "Fit"), ("relayout", "Re-layout"))),
                 ],
             )
         ],
+    ],
+    "Tracking": [
+        [
+            (
+                "",
+                [
+                    Buttons((("stop_tracking", "Stop Auto-tracking"), ("reconnect", "Reconnect to SNI"))),
+                    MenuButton("devices", "Devices"),
+                    Option("map_reveals", "Map Reveals Rooms", "Once a dungeon's map is held, its tab gets its rooms, links and entrances from the game"),
+                    Option("compass_reveals", "Compass Reveals Bosses", "Once a dungeon's compass is held, each boss room on its tab shows its boss"),
+                    Buttons((("reveal_all", "Cheat: Reveal All Tiles"),)),
+                ],
+            )
+        ]
     ],
 }
 OPTIONS = {
@@ -142,7 +185,7 @@ class SettingsPanels(QWidget):
             self.bodies[name] = body
         self.open(None)
 
-    def _body(self, columns: list[list[tuple[str, list[Option | Buttons]]]], values: Mapping[str, Any]) -> QWidget:
+    def _body(self, columns: list[list[tuple[str, list[Row]]]], values: Mapping[str, Any]) -> QWidget:
         body = QWidget()
         body.setObjectName("body")
         body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -170,6 +213,12 @@ class SettingsPanels(QWidget):
                     grid.addWidget(label, at, 0, 1, 2)
                     at += 1
                 for option in rows:
+                    if isinstance(option, MenuButton):
+                        button = QPushButton(option.label)
+                        grid.addWidget(button, at, 0, 1, 2)
+                        self.buttons[option.name] = button
+                        at += 1
+                        continue
                     if isinstance(option, Buttons):
                         across = QHBoxLayout()
                         across.setSpacing(4)

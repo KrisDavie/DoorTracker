@@ -130,11 +130,24 @@ def test_the_view_panels_buttons_fit_and_lay_out_the_tab_shown(window, monkeypat
     assert done == ["fit", "relayout"]
 
 
-def test_a_menu_option_shows_a_setting_changed_elsewhere(window):
-    window.set_option("map_reveals", True)
-    assert window.option_actions["map_reveals"].isChecked() and window.settings["map_reveals"]
-    window.option_actions["map_reveals"].trigger()
-    assert not window.settings["map_reveals"]
+def test_the_tracking_panel_stops_and_starts_tracking_picks_a_device_and_reveals(window, monkeypatch):
+    done = []
+    monkeypatch.setattr(window, "stop_tracking", lambda: done.append("stop"))
+    monkeypatch.setattr(window, "start_tracking", lambda **how: done.append(("start", how)))
+    monkeypatch.setattr(window, "_reveal_all", lambda: done.append("cheat"))
+    buttons, controls = window.panels.buttons, window.panels.controls
+    for name in ("stop_tracking", "reconnect", "reveal_all"):
+        buttons[name].click()
+    assert done == ["stop", ("start", {}), "cheat"]
+
+    # The Devices button's menu lists what the tracker found
+    window.set_devices(["fake://snes"])
+    (device,) = buttons["devices"].menu().actions()
+    device.trigger()
+    assert done[-1] == ("start", {"device": "fake://snes"})
+
+    controls["map_reveals"].click()
+    assert window.settings["map_reveals"] and not window.settings["compass_reveals"]
 
 
 def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path):
@@ -146,6 +159,8 @@ def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path
     first.panels.controls["auto_join"].click()
     first.panels.controls["spacing"].setValue(90)
     first.panels.controls["dead_end_pull"].setValue(15)
+    repulsion = first.panels.controls["repulsion"]
+    repulsion.setCurrentIndex(repulsion.findText("Circles"))
     first.panels.open("Seed")
     pottery = first.panels.controls["pottery_mode"]
     pottery.setCurrentIndex(pottery.findText("Nonempty"))
@@ -164,4 +179,5 @@ def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path
     assert second.settings["pottery_mode"] == "nonempty" and controls["pottery_mode"].currentText() == "Nonempty"
     # The panels' settings are the same in every tab
     models = [page.model for page in second.pages.values()]
-    assert {(model.auto_join, model.spacing, model.leaf_pull) for model in models} == {(False, 90.0, 1.5)}
+    assert {(model.auto_join, model.spacing, model.leaf_pull, model.repulsion) for model in models} == {(False, 90.0, 1.5, "circles")}
+    assert controls["repulsion"].currentText() == "Circles"

@@ -93,7 +93,7 @@ MIN_ZOOM, MAX_ZOOM = 0.1, 8.0
 MODEL_OPTIONS = {
     "show_all_doors": "show_all_doors",
     "auto_join": "auto_join",
-    "circle_repulsion": "circle_repulsion",
+    "repulsion": "repulsion",
     "spacing": "spacing",
     "dead_end_pull": "leaf_pull",
 }
@@ -1121,7 +1121,7 @@ class GraphPage(QWidget):
                 self.timer.start()
             else:
                 self.timer.stop()
-        elif name in ("spacing", "dead_end_pull", "circle_repulsion"):
+        elif name in ("spacing", "dead_end_pull", "repulsion"):
             if self.isVisible():
                 self._forces_changed()
             else:

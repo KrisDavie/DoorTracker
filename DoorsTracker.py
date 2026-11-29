@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QStackedWidget,
     QTabWidget,
@@ -74,15 +75,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "follow_player": False,
     "spacing": float(REPEL_RANGE),
     "dead_end_pull": 2.5,
+    "repulsion": "rooms",
+    "show_repulsion": False,
     # The seed's settings, which the Seed panel shows. They are also kept with each map: these are what a new map
     # starts with
     **seed_settings.DEFAULTS,
-    # File menu
+    # The Tracking panel
     "map_reveals": False,
     "compass_reveals": False,
-    # Experimental menu
-    "circle_repulsion": False,
-    "show_repulsion": False,
     # No control, and a saved value is not read: no seed moves where a hole lands (link_doors_prep in the
     # randomizer's DoorShuffle.py)
     "vanilla_drops": True,
@@ -391,9 +391,13 @@ class MainWindow(QMainWindow):
         column.setSpacing(0)
         column.addWidget(self._build_status_row())
         column.addWidget(self.tab_bar)
-        # The Seed and View panels are over the top right corner of the map, in whichever tab is shown: what they
-        # set is the same in every tab. They share the pages' place in the layout, which keeps them in its corner
+        # The Seed, View and Tracking panels are over the top right corner of the map, in whichever tab is shown:
+        # what they set is the same in every tab. They share the pages' place in the layout, which keeps them in
+        # its corner
         self.panels = SettingsPanels(self.settings, self.set_option, self._panel_pressed)
+        self.devices_menu = QMenu(self)
+        self.panels.buttons["devices"].setMenu(self.devices_menu)
+        self.set_devices([])
         over = QGridLayout()
         over.addWidget(self.tabs, 0, 0)
         over.addWidget(self.panels, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
@@ -429,41 +433,7 @@ class MainWindow(QMainWindow):
         self.autosave_action.toggled.connect(self._set_autosave)
         file_menu.addAction(self.autosave_action)
         file_menu.addSeparator()
-        file_menu.addAction("Stop Auto-tracking", self.stop_tracking)
-        file_menu.addAction("Reconnect to SNI", self._reconnect)
-        self.devices_menu = file_menu.addMenu("Devices")
-        self.set_devices([])
-        view_menu = bar.addMenu("View")
-        view_menu.addAction("Fit to window", self._fit)
-        view_menu.addAction("Re-layout", self._relayout)
-        experimental = bar.addMenu("Experimental")
-        self.option_actions: dict[str, QAction] = {}  # by setting
-        for menu, label, name, tip in (
-            (file_menu, "Map Reveals Rooms", "map_reveals", "Once a dungeon's map is held, its tab gets its rooms, links and entrances from the game"),
-            (file_menu, "Compass Reveals Bosses", "compass_reveals", "Once a dungeon's compass is held, each boss room on its tab shows its boss"),
-            (experimental, "Circle Repulsion", "circle_repulsion", "Each block repels as one circle around all its rooms"),
-            (
-                experimental,
-                "Show Repulsion",
-                "show_repulsion",
-                "Draw what pushes blocks apart. Two blocks push when the same kind of outline overlaps.\n"
-                "Solid: the push between rooms, which reaches as far as the Spacing slider says.\n"
-                "With Circle Repulsion the dashed circles carry the slider's reach, and the rooms only push at close range.\n"
-                "Hatched: a pinned block, which pushes but is not moved.",
-            ),
-        ):
-            action = QAction(label, self, checkable=True)
-            action.setChecked(self.settings[name])
-            action.setObjectName(name)
-            action.setToolTip(tip)
-            action.toggled.connect(self._option_toggled)
-            menu.setToolTipsVisible(True)
-            menu.addAction(action)
-            self.option_actions[name] = action
-        file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
-        experimental.addSeparator()
-        experimental.addAction("Cheat: Reveal All Tiles", self._reveal_all)
         help_menu = bar.addMenu("Help")
         help_menu.addAction("AI Disclosure", self._ai_disclosure)
         help_menu.addAction("Credits", self._credits)
@@ -560,13 +530,15 @@ class MainWindow(QMainWindow):
             entrances = {name: door for name, door in seed.entrances.items() if name in dungeon_lobbies[page.tab_world]}
             page.show_seed(links, entrances, marks)
 
-    def _option_toggled(self, checked: bool) -> None:
-        """A menu option, named after its setting, was toggled."""
-        self.set_option(self.sender().objectName(), checked)
-
     def _panel_pressed(self, name: str) -> None:
-        """A button of the View panel was pressed. It acts on the tab shown."""
-        {"fit": self._fit, "relayout": self._relayout}[name]()
+        """A button of a panel was pressed. The View panel's act on the tab shown."""
+        {
+            "fit": self._fit,
+            "relayout": self._relayout,
+            "stop_tracking": self.stop_tracking,
+            "reconnect": self._reconnect,
+            "reveal_all": self._reveal_all,
+        }[name]()
 
     def _device_picked(self) -> None:
         self.start_tracking(device=self.sender().objectName())
@@ -609,11 +581,6 @@ class MainWindow(QMainWindow):
         # Its control shows it, if this was not the control's doing
         if name in OPTIONS:
             self.panels.show_value(name, value)
-        elif name in self.option_actions:
-            action = self.option_actions[name]
-            action.blockSignals(True)
-            action.setChecked(bool(value))
-            action.blockSignals(False)
         if name == "show_fps":
             self.fps_label.setVisible(bool(value))
         for page in self.pages.values():
@@ -668,7 +635,7 @@ class MainWindow(QMainWindow):
             answer = self._ask(
                 "Different seed",
                 "This map is for a different seed from the game being tracked.\n\n"
-                "Disconnecting opens it and stops auto-tracking. File -> Reconnect to SNI starts tracking again, "
+                "Disconnecting opens it and stops auto-tracking. Tracking -> Reconnect to SNI starts tracking again, "
                 "and brings back the game's own map.",
                 DISCONNECT,
                 CANCEL,

@@ -251,7 +251,7 @@ class GraphModel:
         self.auto_join = True
         self.spacing = float(REPEL_RANGE)  # repulsion reach
         self.leaf_pull = 2.5  # pull boost for blocks linked to a single other block
-        self.circle_repulsion = False  # repel as one enclosing circle per block
+        self.repulsion = "rooms"  # "circles": each block repels as one enclosing circle
         self.items = STARTING_ITEMS  # what the player holds
         self._shown_rooms = rooms.Rooms(True, whole=self.is_hidden_dark)
         self.reset()
@@ -1559,6 +1559,7 @@ class GraphModel:
     def repulsion_shapes(self) -> list[RepulsionShape]:
         """A RepulsionShape per block, for the debug overlay."""
         shapes = []
+        circles = self.repulsion == "circles"
         for root, members in self.blocks.members.items():
             if any(m not in self.pos for m in members):
                 continue
@@ -1567,11 +1568,11 @@ class GraphModel:
                 x, y = self.pos[m]
                 boxes.extend((x + left, y + top, x + right, y + bottom) for left, top, right, bottom in self.pieces(m))
             circle = None
-            if self.circle_repulsion:
+            if circles:
                 corners = [(bx, by) for left, top, right, bottom in boxes for bx in (left, right) for by in (top, bottom)]
                 circle = enclosing_circle(corners)
             fixed = any(m in self.fixed or m in self.held for m in members)
-            contact = layout.contact_range(self.spacing, self.circle_repulsion)
+            contact = layout.contact_range(self.spacing, circles)
             shapes.append(RepulsionShape(circle, boxes, self.spacing, contact, fixed))
         return shapes
 
@@ -1693,7 +1694,7 @@ class GraphModel:
             leaf_pull=self.leaf_pull,
             improve=improve,
             cold=cold,
-            circles=self.circle_repulsion,
+            circles=self.repulsion == "circles",
         )
         for root, x, y in zip(roots, xs, ys):
             self._place_block(root, x, y)
