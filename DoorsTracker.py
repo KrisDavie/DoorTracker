@@ -12,11 +12,10 @@ from typing import Any
 
 import yaml
 from PIL import Image
-from PySide6.QtCore import QByteArray, QPointF, QSize, QStandardPaths, Qt, QTimer
+from PySide6.QtCore import QByteArray, QPoint, QPointF, QSize, QStandardPaths, Qt, QTimer
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPalette, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QDialog,
     QFileDialog,
     QGridLayout,
@@ -24,7 +23,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
-    QSlider,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -41,8 +39,9 @@ from gui.Doors.bosses import BOSSES
 from gui.Doors.checks import DROPS, Drop, checks
 from gui.Doors.kill_rooms import NA, PICKS
 from gui.Doors.layout import REPEL_RANGE
-from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, events_held, items_held, settings_held, small_keys
+from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, SWORDLESS, ZELDA_DELIVERED, events_held, items_held, settings_held, small_keys
 from gui.qt.graph_page import Assets, GraphPage
+from gui.qt.settings_panel import OPTIONS, SettingsPanels, in_range
 
 WINDOW_SIZES = {"small": (1064, 632), "medium": (1588, 888), "large": (2088, 1144)}
 TITLE = "Janker Door Tracker"
@@ -59,31 +58,36 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "autosave": True,
     "tab": None,  # dungeon of the selected tab
     "window": None,  # QWidget.saveGeometry(), as hex
-    # View and Experimental menus
+    "show_items": True,  # the items panel is open; its tab changes this
+    # The View panel
     "show_all_doors": False,
     "show_checks": True,
+    "labels": True,
     "show_fps": False,
-    "show_items": True,  # the items panel is open; its tab changes this
-    "hide_single_route_tiles": False,
-    "decoupled_doors": False,
-    "vanilla_drops": True,
     "trim_rooms": True,
     "split_rooms": True,
-    # Toolbar
+    "hide_single_route_tiles": False,
     "auto_join": True,
-    "spacing": float(REPEL_RANGE),
-    "dead_end_pull": 2.5,
-    "circle_repulsion": False,
-    "show_repulsion": False,
     "simulate": False,
     "follow_player": False,
-    "labels": True,
+    "spacing": float(REPEL_RANGE),
+    "dead_end_pull": 2.5,
+    # The Seed panel: what the seed was made with. Swordless and Standard are not here: they are held like items
+    "boss_shuffle": False,
+    "decoupled_doors": False,
+    "vanilla_drops": True,
+    "enemy_shuffle": False,
+    "pottery_mode": "none",  # one of checks.POTTERY
+    "enemy_drop_mode": "none",  # one of checks.ENEMY_DROPS
+    # File menu
     "map_reveals": False,
     "compass_reveals": False,
-    "pottery": False,
-    "enemy_drops": False,
-    "enemy_shuffle": False,
+    # Experimental menu
+    "circle_repulsion": False,
+    "show_repulsion": False,
 }
+# The Seed panel's boxes for what is held like an item: option -> (the item, whether holding it ticks the box)
+HELD_OPTIONS = {"swordless": (SWORDLESS, True), "standard": (ZELDA_DELIVERED, False)}
 
 
 def read_settings(file: Path) -> dict[str, Any]:
@@ -98,6 +102,9 @@ def read_settings(file: Path) -> dict[str, Any]:
         default = DEFAULT_SETTINGS[name]
         if isinstance(default, bool):
             right_kind = isinstance(value, bool)
+        elif isinstance(default, str):
+            # One of a dropdown's choices
+            right_kind = value in [choice for choice, _label in OPTIONS[name].choices]
         elif isinstance(default, float):
             # yaml also reads .nan and .inf as numbers
             right_kind = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
@@ -121,8 +128,8 @@ def read_autosave(file: Path) -> dict[str, Any]:
     return data
 
 
-# What a room counts down, by the save data's table of them -> the toolbar box that says to
-COUNTED = {"pot": "pottery", "enemy": "enemy_drops"}
+# What a room counts down, by the save data's table of them -> the setting that says which of them are checks
+COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
 # The items and small keys held on a new map
 NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS, {})
 TAB_ARROW = QSize(8, 10)  # the arrow on the tab of the dungeon the player is in
@@ -358,6 +365,7 @@ class MainWindow(QMainWindow):
         self.device: str | None = None
         self._connected = False
         self._game_seed: str | None = None  # the seed of the game being read, once the auto-tracker has said
+        self._game_drops: dict[str, bytes] | None = None  # see drop_checks_read
         self.cheat_wanted = False  # the cheat was asked for, and has not been done yet
         self._adopt_seed = False  # see new_map
         self.sni_task: asyncio.Task | None = None
@@ -366,15 +374,21 @@ class MainWindow(QMainWindow):
         eg_map = Path(__file__).parent / "data" / "maps" / "egmap.png"
         self.assets = Assets(Image.open(eg_map))
 
+        # A saved slider value outside the slider's range is brought into it
+        for name, option in OPTIONS.items():
+            if option.slider:
+                self.settings[name] = in_range(option, self.settings[name])
         self.tabs = QTabWidget()
-        # The toolbar is above the tabs: what it sets is the same in every tab
-        central = QWidget()
+        central = self._central = QWidget()
         column = QVBoxLayout(central)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        column.addWidget(self._build_toolbar())
+        column.addWidget(self._build_status_row())
         column.addWidget(self.tabs, 1)
         self.setCentralWidget(central)
+        # The Seed and View panels are over the top right corner of the map, in whichever tab is shown: what they
+        # set is the same in every tab
+        self.panels = SettingsPanels(central, self.settings | self._held_options(), self._panel_changed)
         self.pages: dict[str, GraphPage] = {}  # by dungeon, in tab order
         for dungeon, world in dungeon_worlds.items():
             if dungeon in ("Overworld", "Underworld"):
@@ -391,6 +405,25 @@ class MainWindow(QMainWindow):
             self.select_dungeon(self.settings["tab"])
         self.tabs.currentChanged.connect(self._tab_changed)
         self._build_menus()
+
+    def _held_options(self) -> dict[str, bool]:
+        """Each of HELD_OPTIONS -> whether its box is ticked, going by what is held."""
+        return {name: (item in self._held[0]) == ticks for name, (item, ticks) in HELD_OPTIONS.items()}
+
+    def _place_panels(self) -> None:
+        """Keep the Seed and View panels at the top right corner of the map."""
+        page = self.tabs.currentWidget()
+        self.panels.place(page.mapTo(self._central, QPoint(page.width(), 0)))
+        self.panels.raise_()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        # After the layout has given the tabs their new size
+        QTimer.singleShot(0, self._place_panels)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        QTimer.singleShot(0, self._place_panels)
 
     # -------------------------------------------------------------------- menus
 
@@ -409,39 +442,47 @@ class MainWindow(QMainWindow):
         file_menu.addAction("Reconnect to SNI", self._reconnect)
         self.devices_menu = file_menu.addMenu("Devices")
         self.set_devices([])
-        file_menu.addSeparator()
-        file_menu.addAction("Exit", self.close)
-
         view_menu = bar.addMenu("View")
         view_menu.addAction("Fit to window", self._fit)
         view_menu.addAction("Re-layout", self._relayout)
         experimental = bar.addMenu("Experimental")
-        for menu, label, name in (
-            (view_menu, "Show All Doors", "show_all_doors"),
-            (view_menu, "Show Checks", "show_checks"),
-            (view_menu, "Show FPS", "show_fps"),
-            (experimental, "Hide Single Route Tiles", "hide_single_route_tiles"),
-            (experimental, "Enable Decoupled Support", "decoupled_doors"),
-            (experimental, "Drops Are Not Shuffled", "vanilla_drops"),
-            (experimental, "Trim Rooms", "trim_rooms"),
-            (experimental, "Split Partitioned Rooms", "split_rooms"),
+        self.option_actions: dict[str, QAction] = {}  # by setting
+        for menu, label, name, tip in (
+            (file_menu, "Map Reveals Rooms", "map_reveals", "Once a dungeon's map is held, its tab gets its rooms, links and entrances from the game"),
+            (file_menu, "Compass Reveals Bosses", "compass_reveals", "Once a dungeon's compass is held, each boss room on its tab shows its boss"),
+            (experimental, "Circle Repulsion", "circle_repulsion", "Each block repels as one circle around all its rooms"),
+            (
+                experimental,
+                "Show Repulsion",
+                "show_repulsion",
+                "Draw what pushes blocks apart. Two blocks push when the same kind of outline overlaps.\n"
+                "Solid: the push between rooms, which reaches as far as the Spacing slider says.\n"
+                "With Circle Repulsion the dashed circles carry the slider's reach, and the rooms only push at close range.\n"
+                "Hatched: a pinned block, which pushes but is not moved.",
+            ),
         ):
             action = QAction(label, self, checkable=True)
             action.setChecked(self.settings[name])
             action.setObjectName(name)
+            action.setToolTip(tip)
             action.toggled.connect(self._option_toggled)
+            menu.setToolTipsVisible(True)
             menu.addAction(action)
+            self.option_actions[name] = action
+        file_menu.addSeparator()
+        file_menu.addAction("Exit", self.close)
         experimental.addSeparator()
         experimental.addAction("Cheat: Reveal All Tiles", self._reveal_all)
         help_menu = bar.addMenu("Help")
         help_menu.addAction("AI Disclosure", self._ai_disclosure)
         help_menu.addAction("Credits", self._credits)
 
-    # What the menus and the toolbar call. Signals go to methods, never lambdas: Qt keeps a lambda that holds the
+    # What the menus and the panels call. Signals go to methods, never lambdas: Qt keeps a lambda that holds the
     # window alive, and the window with it after it has closed
 
     def _tab_changed(self) -> None:
         self.set_setting("tab", self.current_dungeon())
+        self._place_panels()
 
     @property
     def connected(self) -> bool:
@@ -453,6 +494,7 @@ class MainWindow(QMainWindow):
         self._connected = connected
         if not connected:
             self._game_seed = None  # the next game read need not be the same one
+            self._game_drops = None
 
     def _open(self) -> None:
         self.load_file()
@@ -529,12 +571,17 @@ class MainWindow(QMainWindow):
             page.show_seed(links, entrances, marks)
 
     def _option_toggled(self, checked: bool) -> None:
-        """A menu option or a toolbar box, named after its setting, was toggled."""
+        """A menu option, named after its setting, was toggled."""
         self.set_option(self.sender().objectName(), checked)
 
-    def _slider_moved(self, value: int) -> None:
-        name = self.sender().objectName()
-        self.set_option(name, value / self._slider_steps[name])
+    def _panel_changed(self, name: str, value: Any) -> None:
+        """A control of the Seed or View panel was used to change its option."""
+        if name in HELD_OPTIONS:
+            item, ticks = HELD_OPTIONS[name]
+            items, keys = self._held
+            self.set_held(items | {item} if value == ticks else items - {item}, keys)
+        else:
+            self.set_option(name, value)
 
     def _device_picked(self) -> None:
         self.start_tracking(device=self.sender().objectName())
@@ -542,69 +589,20 @@ class MainWindow(QMainWindow):
     def _force_tracking(self) -> None:
         self.start_tracking(forced=True, device=self.device)
 
-    def _build_toolbar(self) -> QWidget:
-        toolbar = QWidget()
-        row = QHBoxLayout(toolbar)
+    def _build_status_row(self) -> QWidget:
+        """The row above the tabs: what the mouse is over, and the FPS readout."""
+        status_row = QWidget()
+        row = QHBoxLayout(status_row)
         row.setContentsMargins(6, 3, 6, 3)
-
-        self.boxes: dict[str, QCheckBox] = {}  # by setting
-
-        def add_box(name: str, label: str, tip: str = "") -> None:
-            box = QCheckBox(label)
-            box.setToolTip(tip)
-            box.setChecked(self.settings[name])
-            box.setObjectName(name)
-            box.toggled.connect(self._option_toggled)
-            row.addWidget(box)
-            self.boxes[name] = box
-
-        self.sliders: dict[str, QSlider] = {}  # by setting
-        self._slider_steps: dict[str, int] = {}  # slider steps per unit of its setting
-
-        def add_slider(name: str, label: str, low: int, high: int, width: int, steps_per_unit: int) -> None:
-            slider = QSlider(Qt.Orientation.Horizontal)
-            slider.setRange(low, high)
-            # A saved value outside the range is brought into it
-            slider.setValue(round(min(max(self.settings[name] * steps_per_unit, low), high)))
-            self.settings[name] = slider.value() / steps_per_unit
-            slider.setFixedWidth(width)
-            slider.setObjectName(name)
-            self._slider_steps[name] = steps_per_unit
-            slider.valueChanged.connect(self._slider_moved)
-            row.addWidget(QLabel(label))
-            row.addWidget(slider)
-            self.sliders[name] = slider
-
-        add_box("auto_join", "Join fitting rooms")
-        add_slider("spacing", "Spacing", 10, 200, 120, 1)
-        add_slider("dead_end_pull", "Dead-end pull", 10, 40, 80, 10)
-        add_box("circle_repulsion", "Circle repulsion", "Experiment: each block repels as one circle around all its rooms")
-        add_box(
-            "show_repulsion",
-            "Show repulsion",
-            "Draw what pushes blocks apart. Two blocks push when the same kind of outline overlaps.\n"
-            "Solid: the push between rooms, which reaches as far as the Spacing slider says.\n"
-            "With Circle repulsion the dashed circles carry the slider's reach, and the rooms only push at close range.\n"
-            "Hatched: a pinned block, which pushes but is not moved.",
-        )
-        add_box("simulate", "Simulate")
-        add_box("follow_player", "Follow player")
-        add_box("labels", "Labels")
-        add_box("map_reveals", "Map reveals rooms", "Once a dungeon's map is held, its tab gets its rooms, links and entrances from the game")
-        add_box("compass_reveals", "Compass reveals bosses", "Once a dungeon's compass is held, each boss room on its tab shows its boss")
-        # Named as the randomizer names the settings they are for
-        add_box("pottery", "Pottery", "For a seed with Pottery set to Dungeon Pots or Lottery: each room counts down its pots not yet emptied")
-        add_box("enemy_drops", "Enemy Drops", "For a seed with Enemy Drops set to Underworld Enemies: each room counts down its enemies' drops not yet taken")
-        add_box("enemy_shuffle", "Enemy Shuffle", "For a seed with Enemy Shuffle on: each kill room shows its enemies, to pick the kind of each")
         self.status = QLabel("")  # what the mouse is over
         self.status.setMinimumWidth(50)
         row.addWidget(self.status, 1)
-        # View -> Show FPS: frames the tab in view drew in the last second, and how long the last one took
+        # The View panel's FPS box: frames the tab in view drew in the last second, and how long the last one took
         self.fps_label = QLabel("")
         self.fps_label.setMinimumWidth(self.fps_label.fontMetrics().horizontalAdvance("000 fps  00.0 ms") + 8)
         self.fps_label.setVisible(self.settings["show_fps"])
         row.addWidget(self.fps_label)
-        return toolbar
+        return status_row
 
     def set_setting(self, name: str, value: Any) -> None:
         """Change a setting and keep it for the next launch."""
@@ -620,9 +618,17 @@ class MainWindow(QMainWindow):
                     self, "Settings not saved", f"{file}\n\n{error!r}\n\nSettings changed from now on are not kept."
                 )
 
-    def set_option(self, name: str, value: bool | float) -> None:
+    def set_option(self, name: str, value: bool | float | str) -> None:
         """Change a setting the pages act on, in every tab."""
         self.set_setting(name, value)
+        # Its control shows it, if this was not the control's doing
+        if name in OPTIONS:
+            self.panels.show_value(name, value)
+        elif name in self.option_actions:
+            action = self.option_actions[name]
+            action.blockSignals(True)
+            action.setChecked(bool(value))
+            action.blockSignals(False)
         if name == "show_fps":
             self.fps_label.setVisible(bool(value))
         for page in self.pages.values():
@@ -941,14 +947,29 @@ class MainWindow(QMainWindow):
             self.set_held(*held)
 
     def drops_left(self, tile: rooms.Tile) -> list[Drop]:
-        """The pots, and the enemies, of a supertile still to be had, of the kinds the toolbar says this seed makes
-        checks of.
+        """The pots, and the enemies, of a supertile that are checks and still to be had.
 
-        Which ones a seed made checks of is not read from the game: that would say where they are. So this is
-        right for a seed where every dungeon pot is a check, or every enemy.
+        Which ones are checks is as the game being read has it, in its own tables. With no game read, it goes by
+        the Seed panel's Pottery and Enemy Drops.
         """
-        counted = {kind for kind, option in COUNTED.items() if self.settings[option]}
-        return [drop for drop in DROPS.get(tile, ()) if drop.kind in counted and drop.name not in self.collected]
+        if self._game_drops is not None:
+            tables = self._game_drops
+
+            def is_check(drop: Drop) -> bool:
+                return bool(int.from_bytes(tables[drop.kind][drop.room * 2 : drop.room * 2 + 2], "little") & drop.mask)
+        else:
+
+            def is_check(drop: Drop) -> bool:
+                return self.settings[COUNTED[drop.kind]] in drop.modes
+
+        return [drop for drop in DROPS.get(tile, ()) if is_check(drop) and drop.name not in self.collected]
+
+    def drop_checks_read(self, tables: Mapping[str, bytes]) -> None:
+        """The game's tables of which pots and which enemies the seed made checks of, as the auto-tracker read them
+        from its ROM: by name in seed_map.DROP_CHECK_READS. They are kept for as long as that game is read."""
+        self._game_drops = dict(tables)
+        for page in self.pages.values():
+            page.scene.update()
 
     def set_collected(self, check: str, collected: bool) -> None:
         """A check was clicked on the map to collect it, or right clicked to take that back."""
@@ -968,6 +989,8 @@ class MainWindow(QMainWindow):
 
     def _show_held(self, items: frozenset[str], small_keys: dict[str, int]) -> None:
         self._held = items, small_keys
+        for name, ticked in self._held_options().items():
+            self.panels.show_value(name, ticked)
         for page in self.pages.values():
             page.set_items(items, small_keys)
 

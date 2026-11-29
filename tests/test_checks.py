@@ -5,7 +5,7 @@ from PySide6.QtTest import QTest
 
 from data.doors_data import regions_to_doors
 from data.doors_sprite_data import REACHABLE
-from gui.Doors.checks import checks
+from gui.Doors.checks import DROPS, POTTERY, checks
 from gui.Doors.graph_model import CHECKS_BY_TILE, CheckState, DoorState
 from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, NO_SWORDS, ORANGE, READABLE, SWORD, holds, items_held, with_hearts
 from gui.Doors.rooms import DOORS, SPLIT, Node
@@ -441,6 +441,36 @@ def test_blind_in_thieves_town_is_only_there_once_the_maiden_is_unmasked():
     # Any other boss is just fought
     model.set_boss(tile, "Moldorm")
     assert model.check_state(name) is CheckState.OPEN
+
+
+def test_without_bosses_shuffled_a_boss_room_has_its_own_boss_until_another_is_picked():
+    name = "Thieves' Town - Boss"
+    tile = checks[name]["tile"]
+    model = new_model("Thieves_Town", boss_shuffle=False)
+    model.add_tile(tile, has_been_lit=True)
+    model.add_lobby_door(next(door for door in regions_to_doors["Thieves Boss"] if door in DOORS), "Thieves Town")
+    model.update()
+    model.set_items(frozenset({"Hammer"}))
+    # Blind, who is only there once the maiden is unmasked
+    assert model.boss_of(tile) == "Blind" and model.check_state(name) is CheckState.BLOCKED
+    model.set_boss(tile, "Moldorm")
+    assert model.boss_of(tile) == "Moldorm" and model.check_state(name) is CheckState.OPEN
+    # With bosses shuffled the room's boss is not known until it is picked
+    model.set_boss(tile, None)
+    model.settings["boss_shuffle"] = True
+    model.update()
+    assert model.boss_of(tile) is None and model.check_state(name) is CheckState.OPEN
+
+
+def test_each_value_of_pottery_makes_checks_of_the_pots_the_randomizer_says():
+    pots = [drop for drops in DROPS.values() for drop in drops if drop.kind == "pot"]
+    by_value = {value: {pot.name for pot in pots if value in pot.modes} for value, _label in POTTERY}
+    # None of these makes a check of a dungeon pot without a key, and the tracker has no caves
+    assert by_value["none"] == by_value["keys"] == by_value["cave"] == by_value["cavekeys"] == set()
+    assert by_value["dungeon"] == by_value["lottery"] == {pot.name for pot in pots}
+    # Nonempty: the pots that hold something in the original game
+    assert set() < by_value["nonempty"] < by_value["dungeon"]
+    assert {enemy.modes for drops in DROPS.values() for enemy in drops if enemy.kind == "enemy"} == {frozenset({"underworld"})}
 
 
 def test_a_check_the_map_does_not_lead_to_that_takes_an_item_not_held_is_both():

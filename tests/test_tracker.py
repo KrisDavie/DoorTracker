@@ -9,7 +9,7 @@ from PySide6.QtCore import QPointF
 import DoorsTracker
 import sni_tracker
 from data.doors_data import dark_tiles, default_one_way_connections, door_coordinates, doors_data
-from gui.Doors import link_sprite
+from gui.Doors import link_sprite, seed_map
 from gui.Doors.checks import DROPS
 from gui.Doors.graph_model import THUMB
 from gui.Doors.logic import BITS, COMPASSES, ITEMS_AT, MAPS, STARTING_ITEMS
@@ -74,10 +74,11 @@ class PlaybackOver(grpc.aio.AioRpcError):
         pass
 
 
-def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, swamp_patch=0):
+def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, swamp_patch=0, drop_checks=()):
     """Feed the readings to the real loop. Returns the map's state as it was before each labelled reading, and at the end.
 
     collected: (table, room, mask) flags the game has set, for the tracker's reads of what has been collected.
+    drop_checks: (table, room, mask) for the pots and enemies the ROM says the seed made checks of.
     equipment: {address in save data: byte} for the items held.
     rom: what the ROM holds of the seed's map, as support.a_rom gives it.
     sprite: what the ROM holds of the player's sprite, by name in link_sprite.READS. All zeros for what is not given.
@@ -93,6 +94,10 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
     for address, value in (equipment or {}).items():
         tables["items"][address - ITEMS_AT] = value
     tables["swamp_patch"][0] = swamp_patch
+    in_rom = {name: bytearray(size) for name, (_, size) in seed_map.DROP_CHECK_READS.items()}
+    for table, room, mask in drop_checks:
+        word = int.from_bytes(in_rom[table][room * 2 : room * 2 + 2], "little") | mask
+        in_rom[table][room * 2 : room * 2 + 2] = word.to_bytes(2, "little")
 
     def state():
         return {
@@ -125,6 +130,9 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
             for name, (address, size) in link_sprite.READS.items():
                 if request.requests[0].requestAddress == address:
                     return Reply(responses=[Reply(data=(sprite or {}).get(name, bytes(size)))])
+            for name, (address, size) in seed_map.DROP_CHECK_READS.items():
+                if address <= request.requests[0].requestAddress < address + size:
+                    return Reply(responses=[Reply(data=bytes(in_rom[name][piece.requestAddress - address :][: piece.size])) for piece in request.requests])
             if rom is not None:
                 for name, (address, size) in rom_reads(rom).items():
                     if address <= request.requests[0].requestAddress < address + size:
@@ -466,14 +474,28 @@ def test_a_rooms_pots_are_counted_down_as_they_are_emptied(window, app, monkeypa
     here = (tile, door["x"], door["y"])
     room = (12, 8)
     pots = [drop for drop in DROPS[room] if drop.kind == "pot"]
-    window.set_option("pottery", True)
+    # With no game read, the pots that are checks go by the Seed panel's Pottery. The enemies are not counted: that
+    # takes Enemy Drops
+    assert window.drops_left(room) == []
+    window.set_option("pottery_mode", "dungeon")
     assert window.drops_left(room) == pots
-    play(window, app, monkeypatch, [("in a room", reading(*here)), ("still there", reading(*here))], collected=[("pot", pots[0].room, pots[0].mask)])
-    # The room's enemies are not counted: that takes the other box
-    assert window.drops_left(room) == pots[1:]
+    # The game's own table says which pots the seed made checks of: here two of the room's, as Reduced can
+    chosen = [pots[0], pots[2]]
+    play(
+        window,
+        app,
+        monkeypatch,
+        [("in a room", reading(*here)), ("still there", reading(*here))],
+        collected=[("pot", pots[0].room, pots[0].mask)],
+        drop_checks=[("pot", pot.room, pot.mask) for pot in chosen],
+    )
+    assert window.drops_left(room) == [pots[2]]
     # A pot emptied is collected like any check, so it is kept with the map and gone with it
     assert pots[0].name in window.tracker_data()["collected"]
     window._clear_map()
+    assert window.drops_left(room) == chosen
+    # Once the game is no longer read, it goes by Pottery again
+    window.connected = False
     assert window.drops_left(room) == pots
 
 

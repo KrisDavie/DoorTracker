@@ -29,6 +29,7 @@ from data.doors_sprite_data import REACHABLE
 from data.worlds_data import World, dungeon_worlds
 from gui.Doors import layout, rooms
 from gui.Doors.bosses import BOSS_ROOMS, beating
+from gui.Doors.seed_map import OWN_BOSSES
 from gui.Doors.checks import BIG_KEY_DROPS, Drop, checks
 from gui.Doors.kill_rooms import KILL_CHECKS, KILL_ROOMS, NA, ROOMS_BY_TILE, clearing
 from gui.Doors.layout import LINK_GAP, REPEL_RANGE, enclosing_circle
@@ -1025,7 +1026,7 @@ class GraphModel:
         gone_out_by: set[str] = set()
         queue: deque[str] = deque()
         # Way out of a boss room -> what going past the boss picked for the room takes
-        beaten = {way: beating(tile, boss, self.dungeon_name) for tile, boss in self.bosses.items() if tile in BOSS_ROOMS for way in BOSS_ROOMS[tile].ways}
+        beaten = {way: beating(tile, boss, self.dungeon_name) for tile, room in BOSS_ROOMS.items() if (boss := self.boss_of(tile)) for way in room.ways}
         # The exits into Zelda's cell and Blind's cell (big_key_passages) need this dungeon's big key
         big_key = BIG_KEYS[self.dungeon_name]
         # Way out of a kill room -> what killing its enemies takes
@@ -1746,15 +1747,20 @@ class GraphModel:
         if node.tile not in BOSS_ROOMS or node in self.compact or self.is_hidden_dark(node.tile):
             return []
         room = BOSS_ROOMS[node.tile]
-        return [BossSpot(node.tile, self.bosses.get(node.tile), (room.x / 512 - 0.5) * THUMB, (room.y / 512 - 0.5) * THUMB)]
+        return [BossSpot(node.tile, self.boss_of(node.tile), (room.x / 512 - 0.5) * THUMB, (room.y / 512 - 0.5) * THUMB)]
+
+    def boss_of(self, tile: Tile) -> str | None:
+        """A boss room's boss: the one picked for it or read from the seed, or else its own in a seed without
+        bosses shuffled. None for not known."""
+        return self.bosses.get(tile) or (None if self.settings["boss_shuffle"] else OWN_BOSSES.get(tile))
 
     def can_beat_boss(self, tile: Tile) -> bool:
-        """Whether the player's items beat the boss picked for a boss room. One not picked counts as beaten."""
-        boss = self.bosses.get(tile)
+        """Whether the player's items beat a boss room's boss. One not known counts as beaten."""
+        boss = self.boss_of(tile)
         return boss is None or holds(beating(tile, boss, self.dungeon_name), self._held, self._reachable)
 
     def set_boss(self, tile: Tile, boss: str | None) -> None:
-        """Say which boss a boss room has. None for not known: it counts as beaten."""
+        """Say which boss a boss room has. None takes back a pick."""
         if boss is None:
             self.bosses.pop(tile, None)
         else:
@@ -1786,7 +1792,7 @@ class GraphModel:
         if kind == "not entrance":
             return asked[0] not in self._ways_in()
         region, boss = asked
-        return any(self.bosses.get(DOORS[door].tile) == boss for door in regions_to_doors[region] if door in DOORS)
+        return any(self.boss_of(DOORS[door].tile) == boss for door in regions_to_doors[region] if door in DOORS)
 
     def _seeded_rules(self) -> dict[str, Rule]:
         """Exit -> the randomizer's seed-dependent rules for it whose condition holds on this map (see _seed_has)."""

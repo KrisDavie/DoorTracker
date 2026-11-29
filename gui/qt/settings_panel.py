@@ -1,0 +1,248 @@
+"""The Seed and View panels: the window's settings, over the top right corner of the map. Each has a tab that opens
+and closes it, and one is open at a time. There is one of each for the window, as the settings are the same in
+every dungeon's tab.
+"""
+
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtGui import QColor, QPalette
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout, QWidget
+
+from gui.Doors.checks import ENEMY_DROPS, POTTERY
+from gui.qt.items_panel import CORNER, PANEL_COLOUR, TEXT_COLOUR
+
+FAINT_COLOUR = "#8c8c96"  # headings, and the tab of a closed panel
+SLIDER_WIDTH = 110
+
+
+@dataclass(frozen=True)
+class Option:
+    """A setting's control. A tick box, unless it has choices or a slider's range."""
+
+    name: str  # the setting
+    label: str
+    tip: str = ""
+    choices: tuple[tuple[str, str], ...] = ()  # (the setting's value, its label), for a dropdown
+    slider: tuple[int, int, int] | None = None  # (lowest step, highest step, steps per unit of the setting)
+
+
+# Panel -> its columns, each a list of (heading, options)
+PANELS: dict[str, list[list[tuple[str, list[Option]]]]] = {
+    "Seed": [
+        [
+            (
+                "",
+                [
+                    Option("swordless", "Swordless"),
+                    Option("standard", "Standard", "Until Zelda is delivered"),
+                    Option("boss_shuffle", "Boss Shuffle", "Off: each boss room has its own boss"),
+                    Option("decoupled_doors", "Decoupled Doors"),
+                    Option("vanilla_drops", "Drops Are Not Shuffled"),
+                    Option("enemy_shuffle", "Enemy Shuffle", "Each kill room shows its enemies, to pick the kind of each"),
+                    Option("pottery_mode", "Pottery", "Each room counts down its pots that are checks", choices=POTTERY),
+                    Option("enemy_drop_mode", "Enemy Drops", "Each room counts down its enemies' drops that are checks", choices=ENEMY_DROPS),
+                ],
+            )
+        ]
+    ],
+    "View": [
+        [
+            ("Show", [Option("show_all_doors", "All Doors"), Option("show_checks", "Checks"), Option("labels", "Labels"), Option("show_fps", "FPS")]),
+            (
+                "Rooms",
+                [
+                    Option("trim_rooms", "Trim Rooms"),
+                    Option("split_rooms", "Split Partitioned Rooms"),
+                    Option("hide_single_route_tiles", "Hide Single Route Tiles"),
+                ],
+            ),
+        ],
+        [
+            (
+                "Layout",
+                [
+                    Option("auto_join", "Join fitting rooms"),
+                    Option("simulate", "Simulate"),
+                    Option("follow_player", "Follow player"),
+                    Option("spacing", "Spacing", slider=(10, 200, 1)),
+                    Option("dead_end_pull", "Dead-end pull", slider=(10, 40, 10)),
+                ],
+            )
+        ],
+    ],
+}
+OPTIONS = {option.name: option for columns in PANELS.values() for column in columns for _heading, options in column for option in options}
+
+STYLE = f"""
+#body {{ background: {PANEL_COLOUR}; border-bottom-left-radius: {CORNER}px; }}
+QPushButton {{
+    background: {PANEL_COLOUR}; color: {FAINT_COLOUR}; border: none; padding: 3px 12px;
+    border-bottom-left-radius: {CORNER}px; border-bottom-right-radius: {CORNER}px;
+}}
+QPushButton[open="true"] {{ color: {TEXT_COLOUR}; border-radius: 0; }}
+"""
+
+
+def in_range(option: Option, value: float) -> float:
+    """A slider's setting, brought into the slider's range and onto one of its steps."""
+    assert option.slider is not None
+    low, high, steps = option.slider
+    return min(max(round(value * steps), low), high) / steps
+
+
+class SettingsPanels(QWidget):
+    def __init__(self, parent: QWidget, values: Mapping[str, Any], changed: Callable[[str, Any], None]):
+        """values: each option's value to start with, by its name.
+        changed(name, value): a control was used to change its option to this.
+        """
+        super().__init__(parent)
+        self.changed = changed
+        self.setStyleSheet(STYLE)
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        # The tabs are at the top edge of the map, and the open panel hangs under them
+        tabs = QHBoxLayout()
+        tabs.setSpacing(2)
+        tabs.addStretch(1)
+        column.addLayout(tabs)
+        self.tabs: dict[str, QPushButton] = {}
+        self.bodies: dict[str, QWidget] = {}
+        self.controls: dict[str, QCheckBox | QComboBox | QSlider] = {}  # by option
+        for name, columns in PANELS.items():
+            tab = QPushButton(name)
+            tab.setObjectName(name)
+            tab.setCursor(Qt.CursorShape.PointingHandCursor)
+            # A method, not a lambda: Qt would keep a lambda that holds this widget alive, and with it the window
+            tab.clicked.connect(self._tab_clicked)
+            tabs.addWidget(tab)
+            self.tabs[name] = tab
+            body = self._body(columns, values)
+            column.addWidget(body, alignment=Qt.AlignmentFlag.AlignRight)
+            self.bodies[name] = body
+        self.open(None)
+
+    def _body(self, columns: list[list[tuple[str, list[Option]]]], values: Mapping[str, Any]) -> QWidget:
+        body = QWidget()
+        body.setObjectName("body")
+        body.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        # The colour of the labels' text, set on each: a style sheet's colour would be the colour of a box's tick as
+        # well, and a widget under a style sheet does not take its parent's palette
+        palette = body.palette()
+        palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT_COLOUR))
+        faint = QPalette(palette)
+        faint.setColor(QPalette.ColorRole.WindowText, QColor(FAINT_COLOUR))
+        row = QHBoxLayout(body)
+        row.setContentsMargins(10, 8, 12, 10)
+        row.setSpacing(18)
+        for sections in columns:
+            column = QVBoxLayout()
+            column.setSpacing(5)
+            row.addLayout(column)
+            # Sliders and dropdowns have their label beside them
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(8)
+            grid.setVerticalSpacing(5)
+            for place, (heading, options) in enumerate(sections):
+                if place:
+                    column.addSpacing(4)
+                if heading:
+                    label = QLabel(heading)
+                    label.setPalette(faint)
+                    column.addWidget(label)
+                for option in options:
+                    control = self._control(option, values[option.name])
+                    control.setObjectName(option.name)
+                    control.setToolTip(option.tip)
+                    self.controls[option.name] = control
+                    if isinstance(control, QCheckBox):
+                        control.setPalette(palette)
+                        column.addWidget(control)
+                    else:
+                        label = QLabel(option.label)
+                        label.setPalette(palette)
+                        label.setToolTip(option.tip)
+                        grid.addWidget(label, grid.rowCount(), 0)
+                        grid.addWidget(control, grid.rowCount() - 1, 1)
+            if grid.count():
+                column.addLayout(grid)
+            column.addStretch(1)
+        return body
+
+    def _control(self, option: Option, value: Any) -> QCheckBox | QComboBox | QSlider:
+        if option.choices:
+            dropdown = QComboBox()
+            for choice, label in option.choices:
+                dropdown.addItem(label, choice)
+            dropdown.setCurrentIndex(dropdown.findData(value))
+            dropdown.currentIndexChanged.connect(self._picked)
+            return dropdown
+        if option.slider:
+            low, high, steps = option.slider
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(low, high)
+            slider.setValue(round(value * steps))
+            slider.setFixedWidth(SLIDER_WIDTH)
+            slider.valueChanged.connect(self._moved)
+            return slider
+        box = QCheckBox(option.label)
+        box.setChecked(value)
+        box.toggled.connect(self._toggled)
+        return box
+
+    def _toggled(self, checked: bool) -> None:
+        self.changed(self.sender().objectName(), checked)
+
+    def _moved(self, step: int) -> None:
+        name = self.sender().objectName()
+        slider = OPTIONS[name].slider
+        assert slider is not None
+        self.changed(name, step / slider[2])
+
+    def _picked(self, index: int) -> None:
+        name = self.sender().objectName()
+        self.changed(name, OPTIONS[name].choices[index][0])
+
+    def _tab_clicked(self) -> None:
+        name = self.sender().objectName()
+        self.open(None if self.bodies[name].isVisibleTo(self) else name)
+
+    def open(self, name: str | None) -> None:
+        """Open one panel and close the other, or close both. The top right corner stays where it is."""
+        corner = self.geometry().topRight()
+        for panel, body in self.bodies.items():
+            body.setVisible(panel == name)
+            tab = self.tabs[panel]
+            tab.setProperty("open", panel == name)
+            # A style that goes by a property is only looked up again when asked
+            tab.style().unpolish(tab)
+            tab.style().polish(tab)
+        self.adjustSize()
+        self.place(corner + QPoint(1, 0))
+
+    def place(self, corner: QPoint) -> None:
+        """Put the top right corner here: the top right corner of the map."""
+        self.move(corner.x() - self.width(), corner.y())
+
+    def show_value(self, name: str, value: Any) -> None:
+        """Show an option's value, changed by something other than its control."""
+        control = self.controls[name]
+        control.blockSignals(True)
+        if isinstance(control, QCheckBox):
+            control.setChecked(value)
+        elif isinstance(control, QComboBox):
+            control.setCurrentIndex(control.findData(value))
+        else:
+            slider = OPTIONS[name].slider
+            assert slider is not None
+            control.setValue(round(value * slider[2]))
+        control.blockSignals(False)
+
+    def mousePressEvent(self, event):
+        # A click between the controls is not a click on what is under the panel
+        event.accept()
+
+    mouseReleaseEvent = mouseDoubleClickEvent = mousePressEvent

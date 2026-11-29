@@ -90,6 +90,8 @@ def new_model(tab="Turtle_Rock", **flags):
         "trim_rooms": True,
         "split_rooms": True,
         "enemy_shuffle": False,
+        # A boss room's boss is not known until it is picked
+        "boss_shuffle": True,
     }
     settings.update(flags)
     return GraphModel(dungeon_worlds[tab], settings)

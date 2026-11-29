@@ -174,6 +174,8 @@ class TrackerUI(Protocol):
 
     def player_sprite_read(self, heads: list[bytes]) -> None: ...  # as link_sprite.decode gives them
 
+    def drop_checks_read(self, tables: Mapping[str, bytes]) -> None: ...  # by name in seed_map.DROP_CHECK_READS
+
     def highlight_dungeon(self, name: str | None) -> None: ...
 
     def select_dungeon(self, name: str) -> None: ...
@@ -208,6 +210,7 @@ class Game:
     seed_hash: str | None = None  # None until the game is first read
     seed: seed_map.SeedMap | None = None  # the seed's own map, read from the ROM the first time the window asks
     heads: list[bytes] | None = None  # the player's head as the game's sprite has it, read from the ROM once
+    drop_checks: dict[str, bytes] | None = None  # which pots and enemies the seed made checks of, read from the ROM once
     # These outlast leaving a dungeon
     was_transitioning: bool = False
     was_falling: bool = False
@@ -309,11 +312,13 @@ async def _sni_session(
             # another map while a read is waited for: seed_seen settles which map this game's readings go on, and
             # nothing is waited for between it and the last of them
             race = data["race"] == "01" and not forced_autotrack
-            checks = heads = None
+            checks = heads = drop_checks = None
             # Nothing more is read of a race seed
             if not race:
                 if game.heads is None:
                     heads = game.heads = link_sprite.decode(await read_rom(mem_stub, dev_uri, dev_addrspace, mem_mapping, link_sprite.READS))
+                if game.drop_checks is None:
+                    drop_checks = game.drop_checks = await read_rom(mem_stub, dev_uri, dev_addrspace, mem_mapping, seed_map.DROP_CHECK_READS)
                 if readings_to_check_read == 0:
                     readings_to_check_read = READINGS_PER_CHECK_READ
                     reply = await mem_stub.MultiRead(sni_pb2.MultiReadMemoryRequest(uri=dev_uri, requests=list(check_request.values())))
@@ -339,6 +344,8 @@ async def _sni_session(
 
             if heads is not None:
                 ui.player_sprite_read(heads)
+            if drop_checks is not None:
+                ui.drop_checks_read(drop_checks)
             if checks is not None:
                 ui.checks_read(checks)
             # If the checks just read are what made it wanted, it is not read from the ROM until the next reading

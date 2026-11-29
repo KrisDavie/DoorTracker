@@ -4,6 +4,7 @@ import pytest
 from PySide6.QtWidgets import QMessageBox
 
 import DoorsTracker
+from gui.Doors.logic import STARTING_ITEMS, SWORDLESS, ZELDA_DELIVERED
 
 TAB = "Turtle_Rock"
 
@@ -41,14 +42,59 @@ def test_a_slider_value_outside_its_range_is_brought_into_it(open_window, tmp_pa
     assert {(page.model.spacing, page.model.leaf_pull) for page in window.pages.values()} == {(200.0, 1.0)}
 
 
+def test_each_panel_is_opened_by_its_tab_at_the_top_right_corner_of_the_map(window, app):
+    panels = window.panels
+
+    def shown():
+        return [name for name, body in panels.bodies.items() if body.isVisible()]
+
+    def corner():
+        return panels.mapTo(window, panels.rect().topRight())
+
+    page = window.current_page()
+    at = page.mapTo(window, page.rect().topRight())
+    app.processEvents()
+    assert shown() == [] and corner() == at
+    for name, expected in (("Seed", ["Seed"]), ("View", ["View"]), ("View", [])):
+        panels.tabs[name].click()
+        assert shown() == expected and corner() == at
+    window.resize(window.width() - 100, window.height())
+    app.processEvents()
+    assert corner() == page.mapTo(window, page.rect().topRight()) != at
+
+
+def test_swordless_and_standard_are_held_like_items_and_kept_with_the_map(window):
+    controls = window.panels.controls
+    assert not controls["swordless"].isChecked() and not controls["standard"].isChecked()
+    controls["swordless"].click()
+    controls["standard"].click()
+    items = window.tracker_data()["items"]
+    assert SWORDLESS in items and ZELDA_DELIVERED not in items
+    assert {page.model.items for page in window.pages.values()} == {frozenset(items)}
+    # What is read from a game says, as for anything held
+    window.set_held(STARTING_ITEMS, {})
+    assert not controls["swordless"].isChecked() and not controls["standard"].isChecked()
+
+
+def test_a_menu_option_shows_a_setting_changed_elsewhere(window):
+    window.set_option("map_reveals", True)
+    assert window.option_actions["map_reveals"].isChecked() and window.settings["map_reveals"]
+    window.option_actions["map_reveals"].trigger()
+    assert not window.settings["map_reveals"]
+
+
 def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path):
     file = tmp_path / "settings.yaml"
     first = open_window(file)
     first.select_dungeon(TAB)
-    first.boxes["follow_player"].click()
-    first.boxes["auto_join"].click()
-    first.sliders["spacing"].setValue(90)
-    first.sliders["dead_end_pull"].setValue(15)
+    first.panels.open("View")
+    first.panels.controls["follow_player"].click()
+    first.panels.controls["auto_join"].click()
+    first.panels.controls["spacing"].setValue(90)
+    first.panels.controls["dead_end_pull"].setValue(15)
+    first.panels.open("Seed")
+    pottery = first.panels.controls["pottery_mode"]
+    pottery.setCurrentIndex(pottery.findText("Nonempty"))
     first.set_option("split_rooms", False)
     first.resize(first.width(), 600)
     first.close()
@@ -58,8 +104,10 @@ def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path
     assert second.height() == 600
     assert second.current_dungeon() == TAB
     assert second.settings["split_rooms"] is False
-    assert second.boxes["follow_player"].isChecked() and not second.boxes["auto_join"].isChecked()
-    assert (second.sliders["spacing"].value(), second.sliders["dead_end_pull"].value()) == (90, 15)
-    # The toolbar's settings are the same in every tab
+    controls = second.panels.controls
+    assert controls["follow_player"].isChecked() and not controls["auto_join"].isChecked() and not controls["split_rooms"].isChecked()
+    assert (controls["spacing"].value(), controls["dead_end_pull"].value()) == (90, 15)
+    assert second.settings["pottery_mode"] == "nonempty" and controls["pottery_mode"].currentText() == "Nonempty"
+    # The panels' settings are the same in every tab
     models = [page.model for page in second.pages.values()]
     assert {(model.auto_join, model.spacing, model.leaf_pull) for model in models} == {(False, 90.0, 1.5)}

@@ -19,6 +19,7 @@ from ALttPDoorRandomizer.DoorShuffle import default_one_way_connections  # noqa:
 from ALttPDoorRandomizer.source.dungeon.EnemyList import SpriteType  # noqa: E402
 from ALttPDoorRandomizer.source.dungeon.RoomList import boss_rooms, gt_boss_room  # noqa: E402
 from ALttPDoorRandomizer.source.enemizer import Bossmizer  # noqa: E402
+from ALttPDoorRandomizer.source.rom.DataTables import get_uw_enemy_table  # noqa: E402
 from ALttPDoorRandomizer.Utils import snes_to_pc  # noqa: E402
 
 # Doors that are only come out of: nothing leads back through them
@@ -65,6 +66,13 @@ def _boss_sprites() -> dict[int, str]:
 
 BOSS_SPRITES = _boss_sprites()
 BOSS_ROOM_NUMBERS = sorted(room[0] for room in (*boss_rooms.values(), *gt_boss_room.values()))
+# Boss room, as a supertile -> the boss it has in a seed without bosses shuffled: the one first among its sprites in
+# the randomizer's table of the original game's
+OWN_BOSSES = {tile_of(room): BOSS_SPRITES[int(get_uw_enemy_table().room_map[room][0].kind)] for room in BOSS_ROOM_NUMBERS}
+# One word for each room, each a bit for each of its pots, and the same for its enemies: set for the ones the seed
+# made checks of. PotShuffle.py's write_pot_data_to_rom and EnemyList.py's write_sprite_data_to_rom write them. The
+# bits are in the order of the tables that mark them collected
+DROP_CHECK_READS = {"pot": (snes_to_pc(0x28AA60), 0x128 * 2), "enemy": (snes_to_pc(0x28ACB0), 0x128 * 2)}
 
 
 def next_reads(memory: Mapping[str, bytes]) -> dict[str, tuple[int, int]]:

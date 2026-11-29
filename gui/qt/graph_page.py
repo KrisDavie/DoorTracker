@@ -1052,7 +1052,7 @@ class GraphPage(QWidget):
         self.view = GraphView(self, use_gl=use_gl)
 
         self.status = top.status
-        # These act on this tab only, so they are not on the window's toolbar: they float over a corner of the map
+        # These act on this tab only, so each tab has its own: they float over a corner of the map
         panel = QWidget(self.view)
         panel.setAutoFillBackground(True)
         buttons = QHBoxLayout(panel)
@@ -1069,7 +1069,7 @@ class GraphPage(QWidget):
         self.items_panel = ItemsPanel(self.view, self._items_tab_clicked, top.set_held)
         self.items_panel.set_open(top.settings["show_items"])
         self._place_items_panel()
-        # View -> Show FPS. The readout is on the window's toolbar: a widget over the map makes the map
+        # The View panel's FPS box. The readout is in the row above the tabs: a widget over the map makes the map
         # redraw whenever it changes, which would add to the count
         self._frames: deque[float] = deque()  # when each frame of the last second was drawn
         self._draw_ms = 0.0  # how long the last frame took to draw
@@ -1587,7 +1587,7 @@ class GraphPage(QWidget):
             if hit.check is not None:
                 text = hit.check + ("   (collected)" if hit.check in self.top.collected else "")
             elif hit.boss is not None:
-                text = f"Boss: {model.bosses.get(hit.boss, '?   (click to pick)')}"
+                text = f"Boss: {model.boss_of(hit.boss) or '?'}"
             elif hit.enemy is not None:
                 (kind,) = [enemy.kind for enemy in self._doors[node].enemies if (enemy.room, enemy.number) == hit.enemy]
                 text = f"{hit.enemy[0]}: {kind or '?'}"
