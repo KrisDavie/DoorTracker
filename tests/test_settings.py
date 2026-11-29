@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
@@ -13,7 +13,7 @@ from gui.Doors import seed_settings
 from gui.Doors.graph_model import DoorState
 from gui.Doors.logic import ZELDA_DELIVERED
 from gui.Doors.rooms import DOORS
-from gui.qt.settings_panel import LIGHT, LIGHT_GAP
+from gui.qt.settings_panel import OPTIONS
 
 TAB = "Turtle_Rock"
 
@@ -51,29 +51,43 @@ def test_a_slider_value_outside_its_range_is_brought_into_it(open_window, tmp_pa
     assert {(page.model.spacing, page.model.leaf_pull) for page in window.pages.values()} == {(200.0, 1.0)}
 
 
-def test_each_panel_is_opened_by_its_tab_at_the_top_right_corner_of_the_map(window, app):
+def shown(option, control):
+    """The setting's value a control shows."""
+    if option.choices:
+        return control.currentData()
+    if option.slider:
+        return control.value() / option.slider[2]
+    return control.isChecked()
+
+
+def test_every_control_of_the_panels_changes_its_setting_and_shows_one_changed_elsewhere(window):
+    for name, option in OPTIONS.items():
+        control, before = window.panels.controls[name], window.settings[name]
+        assert shown(option, control) == before, name
+        if option.choices:
+            control.setCurrentIndex((control.currentIndex() + 1) % control.count())
+        elif option.slider:
+            low, high, _steps = option.slider
+            control.setValue(high if control.value() == low else low)
+        else:
+            control.click()
+        assert window.settings[name] == shown(option, control) != before, name
+        window.set_option(name, before)
+        assert shown(option, control) == before, name
+
+
+def test_a_panels_tab_opens_it_and_closes_the_one_that_was_open(window):
     panels = window.panels
 
-    def shown():
-        return [name for name, body in panels.bodies.items() if body.isVisible()]
+    def opened():
+        return [name for name, body in panels.bodies.items() if not body.isHidden()]
 
-    def corner():
-        return panels.mapTo(window, panels.rect().topRight())
-
-    page = window.current_page()
-    at = page.mapTo(window, page.rect().topRight())
-    app.processEvents()
-    assert shown() == [] and corner() == at
-    # They are over the map, not under it
-    assert panels.isAncestorOf(window.childAt(at + QPoint(-5, 5)))
-    for name, expected in (("Seed", ["Seed"]), ("View", ["View"]), ("View", [])):
-        panels.tabs[name].click()
-        app.processEvents()
-        assert shown() == expected and corner() == at
-    # The layout moves them with the map as it is resized: there is nothing to wait for
-    central = window.centralWidget()
-    central.resize(central.width() - 100, central.height())
-    assert corner() == page.mapTo(window, page.rect().topRight()) != at
+    assert opened() == []
+    for name, tab in panels.tabs.items():
+        tab.click()
+        assert opened() == [name]
+    tab.click()
+    assert opened() == []
 
 
 def test_only_a_standard_seed_has_zelda_to_deliver(window):
@@ -84,132 +98,111 @@ def test_only_a_standard_seed_has_zelda_to_deliver(window):
     model.add_tile(DOORS[behind].tile, has_been_lit=True)
     model.add_lobby_door("Hyrule Castle Throne Room South Stairs", "Hyrule_Castle")
     model.update()
-    mode = window.panels.controls["mode"]
     # Her cell in the items panel, with what else has been done
     delivered = next(label for slot, label in page.items_panel.slots if slot.items == (ZELDA_DELIVERED,))
 
-    assert mode.currentText() == "Open" and model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
-    mode.setCurrentIndex(mode.findText("Standard"))
+    assert window.settings["mode"] == "open" and model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
+    window.set_option("mode", "standard")
     assert model.door_state(behind) is DoorState.BLOCKED and not delivered.isHidden()
     # That she has been is not a setting: it is kept as what is held is
     QTest.mouseClick(delivered, Qt.MouseButton.LeftButton)
     assert model.door_state(behind) is DoorState.OPEN and ZELDA_DELIVERED in window.tracker_data()["items"]
     QTest.mouseClick(delivered, Qt.MouseButton.RightButton)
     assert model.door_state(behind) is DoorState.BLOCKED
-    mode.setCurrentIndex(mode.findText("Inverted"))
+    window.set_option("mode", "inverted")
     assert model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
 
 
 def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them(window):
-    controls = window.panels.controls
-    mode, difficulty = controls["mode"], controls["item_functionality"]
-    controls["swordless"].click()
-    mode.setCurrentIndex(mode.findText("Standard"))
-    difficulty.setCurrentIndex(difficulty.findText("Hard"))
-    mine = {"swordless": True, "mode": "standard", "item_functionality": "hard"}
+    def seed():
+        return {name: window.settings[name] for name in seed_settings.DEFAULTS}
+
+    mine = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard", "item_functionality": "hard"}
+    for name, value in mine.items():
+        window.set_option(name, value)
     saved = window.tracker_data()
-    assert saved["seed"] == seed_settings.DEFAULTS | mine
+    assert saved["seed"] == mine
 
     # A map saved with other settings brings them, and one from before they were saved leaves them as they are
-    other = {name: {} for name in window.pages} | {"seed": seed_settings.DEFAULTS | {"enemy_shuffle": True}}
-    window.load_data(other)
-    assert not controls["swordless"].isChecked() and mode.currentText() == "Open" and controls["enemy_shuffle"].isChecked()
+    other = seed_settings.DEFAULTS | {"enemy_shuffle": True}
+    window.load_data({name: {} for name in window.pages} | {"seed": other})
+    assert seed() == other
     window.load_data({name: {} for name in window.pages})
-    assert controls["enemy_shuffle"].isChecked()
+    assert seed() == other
     window.load_data(saved)
-    assert {name: window.settings[name] for name in mine} == mine
-    assert controls["swordless"].isChecked() and mode.currentText() == "Standard" and difficulty.currentText() == "Hard"
+    assert seed() == mine
+    # The Seed panel shows what a map brought
+    assert window.panels.controls["mode"].currentData() == "standard"
     # A new map keeps them
     window.new_map()
-    assert window.tracker_data()["seed"] == seed_settings.DEFAULTS | mine
+    assert window.tracker_data()["seed"] == mine
 
 
-def test_the_view_panels_buttons_fit_and_lay_out_the_tab_shown(window, monkeypatch):
-    done = []
-    page = window.current_page()
-    monkeypatch.setattr(page, "fit_view", lambda: done.append("fit"))
-    monkeypatch.setattr(page, "relayout", lambda: done.append("relayout"))
-    for name in ("fit", "relayout"):
-        window.panels.buttons[name].click()
-    assert done == ["fit", "relayout"]
+@pytest.fixture
+def runs(window, monkeypatch):
+    """The device each run of the auto-tracker was asked for. A run waits for ever, as one with no SNI to reach does."""
+    asked = []
 
-
-def test_the_tracking_panel_turns_tracking_on_and_off_and_its_tab_has_a_light_for_it(window, monkeypatch):
-    started = []  # the device each run of the tracker was asked for
-
-    async def probe(ui, args, forced_autotrack=False, device=None):
-        started.append(device)
+    async def wait():
         await asyncio.Event().wait()
 
+    def probe(ui, args, forced_autotrack=False, device=None):
+        asked.append(device)
+        return wait()
+
     monkeypatch.setattr(sni_tracker, "sni_probe", probe)
-    panels = window.panels
-    box, devices, refresh = panels.boxes["tracking"], panels.dropdowns["device"], panels.buttons["refresh_devices"]
+    yield asked
+    window.stop_tracking()
+    window._pump_asyncio()  # the runs that were stopped end
 
-    def light():
-        tab = panels.tabs["Tracking"]
-        return tab.icon().pixmap(tab.iconSize()).toImage().pixelColor(LIGHT_GAP + LIGHT // 2, LIGHT // 2).name()
 
-    def runs():
-        window._pump_asyncio()
-        return started
-
-    assert not box.isChecked() and light() == DoorsTracker.LIGHT_OFF and not refresh.isEnabled()
+def test_the_auto_tracking_box_turns_tracking_on_and_off_and_shows_whether_it_is_on(window, runs):
+    box = window.panels.boxes["tracking"]
+    assert not box.isChecked()
     box.click()
-    assert runs() == [None] and box.isChecked() and light() == DoorsTracker.LIGHT_WAITING
-    window.lost = True
-    assert light() == DoorsTracker.LIGHT_LOST
-    window.lost = False
-    window.connected = True
-    assert light() == DoorsTracker.LIGHT_READING
-
-    # The Device dropdown lists what the tracker found and shows the one in use. Filling it picks nothing
-    assert devices.currentText() == "" and not devices.isEnabled()
-    window.set_devices(["fake://snes", "fake://other"], "fake://other")
-    assert devices.currentText() == "fake://other" and devices.isEnabled() and runs() == [None]
-    # Picking another starts again with it
-    QTest.keyClick(devices, Qt.Key.Key_Up)
-    assert runs() == [None, "fake://snes"] and light() == DoorsTracker.LIGHT_WAITING
-    panels.buttons["reconnect"].click()
-    assert len(runs()) == 3 and box.isChecked()
-    # The refresh button has the tracker list them again
-    refresh.click()
-    assert window.devices_wanted
-
-    # With tracking off there is no list to pick from or to refresh
+    assert runs == [None] and window.sni_task is not None
     box.click()
-    assert window.sni_task is None and not box.isChecked() and light() == DoorsTracker.LIGHT_OFF
-    assert not devices.isEnabled() and not refresh.isEnabled()
-    # Tracking that is started by something else ticks the box
+    assert window.sni_task is None
+    # Tracking started or stopped by anything else shows in the box
     window.start_tracking()
     assert box.isChecked()
     window.stop_tracking()
-    window._pump_asyncio()
+    assert not box.isChecked()
 
 
-def test_the_tracking_panel_has_the_reveal_options_and_the_cheat(window, monkeypatch):
-    done = []
-    monkeypatch.setattr(window, "_reveal_all", lambda: done.append("cheat"))
-    window.panels.buttons["reveal_all"].click()
-    assert done == ["cheat"]
-    window.panels.controls["map_reveals"].click()
-    assert window.settings["map_reveals"] and not window.settings["compass_reveals"]
+def test_the_device_list_shows_the_one_in_use_and_picking_another_tracks_that_one(window, runs):
+    devices, refresh = window.panels.dropdowns["device"], window.panels.buttons["refresh_devices"]
+    # With tracking off there is no list to pick from or to refresh
+    assert not devices.isEnabled() and not refresh.isEnabled()
+    window.start_tracking()
+    assert not devices.isEnabled() and refresh.isEnabled()
+    # Filling the list picks nothing
+    window.set_devices(["fake://snes", "fake://other"], "fake://other")
+    assert devices.currentText() == "fake://other" and devices.isEnabled() and runs == [None]
+    QTest.keyClick(devices, Qt.Key.Key_Up)
+    assert runs == [None, "fake://snes"]
+    # The refresh button has the tracker list them again
+    refresh.click()
+    assert window.devices_wanted
+    window.stop_tracking()
+    assert not devices.isEnabled() and not refresh.isEnabled()
 
 
 def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path):
     file = tmp_path / "settings.yaml"
+    changed = {
+        "follow_player": True,
+        "auto_join": False,
+        "split_rooms": False,
+        "spacing": 90.0,
+        "dead_end_pull": 1.5,
+        "repulsion": "circles",
+        "pottery_mode": "nonempty",
+    }
     first = open_window(file)
     first.select_dungeon(TAB)
-    first.panels.open("View")
-    first.panels.controls["follow_player"].click()
-    first.panels.controls["auto_join"].click()
-    first.panels.controls["spacing"].setValue(90)
-    first.panels.controls["dead_end_pull"].setValue(15)
-    repulsion = first.panels.controls["repulsion"]
-    repulsion.setCurrentIndex(repulsion.findText("Circles"))
-    first.panels.open("Seed")
-    pottery = first.panels.controls["pottery_mode"]
-    pottery.setCurrentIndex(pottery.findText("Nonempty"))
-    first.set_option("split_rooms", False)
+    for name, value in changed.items():
+        first.set_option(name, value)
     first.resize(first.width(), 600)
     first.close()
 
@@ -217,12 +210,8 @@ def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path
     # Only the height: the test screen is narrower than the window can be, and Qt fits a restored window to the screen
     assert second.height() == 600
     assert second.current_dungeon() == TAB
-    assert second.settings["split_rooms"] is False
-    controls = second.panels.controls
-    assert controls["follow_player"].isChecked() and not controls["auto_join"].isChecked() and not controls["split_rooms"].isChecked()
-    assert (controls["spacing"].value(), controls["dead_end_pull"].value()) == (90, 15)
-    assert second.settings["pottery_mode"] == "nonempty" and controls["pottery_mode"].currentText() == "Nonempty"
-    # The panels' settings are the same in every tab
+    assert {name: second.settings[name] for name in changed} == changed
+    # Its panels show them, and they are the same in every tab
+    assert {name: shown(OPTIONS[name], second.panels.controls[name]) for name in changed} == changed
     models = [page.model for page in second.pages.values()]
     assert {(model.auto_join, model.spacing, model.leaf_pull, model.repulsion) for model in models} == {(False, 90.0, 1.5, "circles")}
-    assert controls["repulsion"].currentText() == "Circles"

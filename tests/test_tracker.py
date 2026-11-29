@@ -335,10 +335,9 @@ def test_the_items_the_game_holds_reach_every_tab(window, app, monkeypatch):
     # What the game shows of the seed's settings is not held: it sets them. Zelda still to deliver is a standard
     # seed
     assert (window.settings["mode"], window.settings["swordless"]) == ("standard", False)
-    assert window.panels.controls["mode"].currentText() == "Standard"
     # and a sword byte of no swords a swordless one
     play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2, 0x359: 0xFF})
-    assert window.settings["swordless"] and window.panels.controls["swordless"].isChecked()
+    assert window.settings["swordless"]
 
 
 def test_the_floodgate_is_open_while_the_game_has_water_in_the_swamps_first_room(window, app, monkeypatch):

@@ -161,14 +161,14 @@ def in_range(option: Option, value: float) -> float:
 
 
 class SettingsPanels(QWidget):
-    def __init__(self, values: Mapping[str, Any], changed: Callable[[str, Any], None], pressed: Callable[[str], None]):
+    def __init__(self, values: Mapping[str, Any], changed: Callable[[str, Any], None], actions: Mapping[str, Callable[[], None]]):
         """values: each option's value to start with, by its name.
         changed(name, value): a control was used to change its option to this.
-        pressed(name): a button was pressed.
+        actions: what each button does, by its name. A button with none cannot be built.
         """
         super().__init__()
         self.changed = changed
-        self.pressed = pressed
+        self._do = actions
         self.setStyleSheet(STYLE)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
@@ -244,10 +244,9 @@ class SettingsPanels(QWidget):
                         across.addWidget(dropdown, 1)
                         if option.refresh:
                             button = QPushButton()
-                            button.setObjectName(option.refresh)
                             button.setIcon(self.style().standardIcon(QStyle.StandardPixmap.SP_BrowserReload))
                             button.setToolTip("Refresh")
-                            button.clicked.connect(self._pressed)
+                            button.clicked.connect(self._do[option.refresh])
                             across.addWidget(button)
                             self.buttons[option.refresh] = button
                         grid.addWidget(label, at, 0)
@@ -260,8 +259,7 @@ class SettingsPanels(QWidget):
                         across.setSpacing(4)
                         for name, text in option.buttons:
                             button = QPushButton(text)
-                            button.setObjectName(name)
-                            button.clicked.connect(self._pressed)
+                            button.clicked.connect(self._do[name])
                             across.addWidget(button)
                             self.buttons[name] = button
                         grid.addLayout(across, at, 0, 1, 2)
@@ -317,9 +315,6 @@ class SettingsPanels(QWidget):
     def _picked(self, index: int) -> None:
         name = self.sender().objectName()
         self.changed(name, OPTIONS[name].choices[index][0])
-
-    def _pressed(self) -> None:
-        self.pressed(self.sender().objectName())
 
     def _tab_clicked(self) -> None:
         name = self.sender().objectName()

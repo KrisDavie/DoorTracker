@@ -398,7 +398,18 @@ class MainWindow(QMainWindow):
         # The Seed, View and Tracking panels are over the top right corner of the map, in whichever tab is shown:
         # what they set is the same in every tab. They share the pages' place in the layout, which keeps them in
         # its corner
-        self.panels = SettingsPanels(self.settings, self.set_option, self._panel_pressed)
+        self.panels = SettingsPanels(
+            self.settings,
+            self.set_option,
+            {
+                # The View panel's act on the tab shown
+                "fit": self._fit,
+                "relayout": self._relayout,
+                "reconnect": self._reconnect,
+                "refresh_devices": self._refresh_devices,
+                "reveal_all": self._reveal_all,
+            },
+        )
         self.tracking_box = self.panels.boxes["tracking"]
         # clicked, not toggled: only a tick made by hand
         self.tracking_box.clicked.connect(self._tracking_clicked)
@@ -549,16 +560,6 @@ class MainWindow(QMainWindow):
         for page in pages:
             entrances = {name: door for name, door in seed.entrances.items() if name in dungeon_lobbies[page.tab_world]}
             page.show_seed(links, entrances, marks)
-
-    def _panel_pressed(self, name: str) -> None:
-        """A button of a panel was pressed. The View panel's act on the tab shown."""
-        {
-            "fit": self._fit,
-            "relayout": self._relayout,
-            "reconnect": self._reconnect,
-            "refresh_devices": self._refresh_devices,
-            "reveal_all": self._reveal_all,
-        }[name]()
 
     def _tracking_clicked(self, on: bool) -> None:
         if on:
