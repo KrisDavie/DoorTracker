@@ -104,9 +104,9 @@ def picture_file(name: str) -> Path:
 def picture(name: str, ratio: float = 1.0) -> QPixmap:
     """A picture, as high as a cell. Read once: every tab's panel shows them, anew on each change.
 
-    ratio: the screen's device pixels per pixel of a cell. One of the tracker's own pictures is larger than a cell
-    in its file, and is scaled once from that to the size it is drawn at on the screen. The randomizer's are a cell
-    high in their files, and are returned as they are for any ratio.
+    ratio: the screen's device pixels per pixel of a cell. The tracker's own pictures are larger than a cell in
+    their files, and are scaled once from that to the size they are drawn at on the screen. The randomizer's are a
+    cell high in their files, and are returned as they are for any ratio.
     """
     read = QPixmap(str(picture_file(name)))
     if name in OWN_PICTURES:
@@ -136,32 +136,37 @@ def slot_picture(slot: Slot, held: frozenset[str], ratio: float = 1.0) -> QPixma
     """What a slot shows. With none of its items held and nothing in it from the start, that is greyed out: its
     empty picture, or else its first item's.
 
-    ratio: the screen's device pixels per pixel of a cell; see picture(). The pixmap has the pixels of the picture
-    drawn in it: a cell's own for one of the randomizer's, which the label then enlarges for the screen as before,
-    and the screen's for one of the tracker's, which is then shown as it is.
+    ratio: the screen's device pixels per pixel of a cell; see picture(). The pixmap's device pixel ratio is that of
+    the picture drawn in it: 1 for one of the randomizer's, which the label then scales for the screen, and the
+    screen's for one of the tracker's own.
     """
-    mine = [item for item in slot.items if item in held]
-    both = slot.together and len(mine) == 2
-    item = mine[-1] if mine else slot.items[0]
-    shown = None if both else picture(PICTURE_NAMES.get(item, item) if mine else slot.start or slot.empty or PICTURE_NAMES.get(item, item), ratio)
-    pixels = shown.devicePixelRatio() if shown else 1.0
-    cell = QPixmap(round(CELL * pixels), round(CELL * pixels))
-    cell.setDevicePixelRatio(pixels)
+    held_items = [item for item in slot.items if item in held]
+    two_pictures = slot.together and len(held_items) == 2
+    item = held_items[-1] if held_items else slot.items[0]
+    picture_name = PICTURE_NAMES.get(item, item)
+    if not held_items:
+        picture_name = slot.start or slot.empty or picture_name
+    # A slot with `together` set has only the randomizer's pictures, whose device pixel ratio is 1
+    pixel_ratio = 1.0 if two_pictures else picture(picture_name, ratio).devicePixelRatio()
+    cell = QPixmap(round(CELL * pixel_ratio), round(CELL * pixel_ratio))
+    cell.setDevicePixelRatio(pixel_ratio)
     cell.fill(Qt.GlobalColor.transparent)
-    # Places are in the cell's own pixels, 0 to CELL, whatever pixels the pixmap has
+    # Positions are in logical pixels, 0 to CELL, whatever the pixmap's device pixel ratio
     painter = QPainter(cell)
-    if shown is None:
-        # Both: each at half size, which is the size the game draws them, in opposite corners
-        for item, corner in zip(mine, (0, CELL // 2)):
-            whole = picture(PICTURE_NAMES.get(item, item))
-            half = whole.scaled(whole.width() // 2, whole.height() // 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
-            painter.drawPixmap(corner + (CELL // 2 - half.width()) // 2, corner, half)
+    if two_pictures:
+        # Each at half size, which is the size the game draws them, in opposite corners
+        for held_item, offset in zip(held_items, (0, CELL // 2)):
+            full_size = picture(PICTURE_NAMES.get(held_item, held_item))
+            half_size = full_size.scaled(full_size.width() // 2, full_size.height() // 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+            painter.drawPixmap(offset + (CELL // 2 - half_size.width()) // 2, offset, half_size)
     else:
-        painter.drawPixmap((CELL - round(shown.deviceIndependentSize().width())) // 2, 0, shown)
-        if slot.counted and mine:
-            painter.drawPixmap(0, 0, number(len(mine)))
+        pixmap = picture(picture_name, ratio)
+        left = (CELL - round(pixmap.deviceIndependentSize().width())) // 2
+        painter.drawPixmap(left, 0, pixmap)
+        if slot.counted and held_items:
+            painter.drawPixmap(0, 0, number(len(held_items)))
     painter.end()
-    return cell if mine or slot.start else greyed(cell)
+    return cell if held_items or slot.start else greyed(cell)
 
 
 @cache

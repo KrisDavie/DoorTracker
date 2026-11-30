@@ -91,7 +91,7 @@ def test_the_bottles_cell_counts_them(app):
 
 
 def test_a_cell_with_one_of_the_trackers_own_pictures_has_the_screens_pixels(app):
-    # On a screen with two device pixels to each of a cell's
+    # On a screen with two device pixels to each pixel of a cell
     attic = next(slot for slot in DONE if slot.empty)
     for held in (frozenset(), frozenset(attic.items)):
         cell = slot_picture(attic, held, 2.0)
