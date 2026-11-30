@@ -20,7 +20,7 @@ from gui.Doors.logic import (
     items_held,
     small_keys,
 )
-from gui.qt.items_panel import BIG_KEY_PICTURE, DONE, ITEMS, PICTURE_NAMES, PICTURES, SHORT_NAMES, SLOTS, clicked, picture, slot_picture
+from gui.qt.items_panel import BIG_KEY_PICTURE, DONE, ITEMS, PICTURE_NAMES, SHORT_NAMES, SLOTS, clicked, picture, picture_file, slot_picture
 
 
 def test_every_item_read_has_a_place_and_a_picture():
@@ -29,9 +29,10 @@ def test_every_item_read_has_a_place_and_a_picture():
     assert sorted(placed) == sorted(READABLE - {*BIG_KEYS.values(), *MAPS.values(), *COMPASSES.values()})
     assert list(SHORT_NAMES) == list(BIG_KEYS)
     placed += [item for slot in DONE for item in slot.items]
-    pictures = [PICTURE_NAMES.get(item, item) for item in placed] + [slot.start for slot in SLOTS if slot.start] + [BIG_KEY_PICTURE]
+    pictures = [PICTURE_NAMES.get(item, item) for item in placed] + [BIG_KEY_PICTURE]
+    pictures += [name for slot in (*SLOTS, *DONE) for name in (slot.start, slot.empty) if name]
     for name in pictures:
-        assert (PICTURES / f"{name}.gif").exists(), name
+        assert picture_file(name).exists(), name
 
 
 def test_every_item_can_be_put_on_a_door():

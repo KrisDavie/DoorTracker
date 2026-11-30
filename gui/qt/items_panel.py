@@ -4,6 +4,7 @@ corner of the map, and its tab hides it."""
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPixmap, QPolygonF
@@ -13,6 +14,8 @@ from gui.Doors.logic import BIG_KEYS, BOTTLES, FIRST_HEARTS, HEARTS, MAGIC_BARS,
 from gui.Doors.randomizer import FOLDER
 
 PICTURES = FOLDER / "data" / "itemgfx"  # the randomizer's own, 32 pixels high
+# The tracker's own pictures, for what the randomizer has none of: name -> file. From CodeTracker (data/attic/LICENSE)
+OWN_PICTURES = {name: Path(__file__).parent.parent.parent / "data" / "attic" / f"{name}.png" for name in ("attic", "attic-opened")}
 CELL = 32
 KEY_CELL = 18  # width of a dungeon's column of keys
 PANEL_COLOUR = "#16161a"  # near the black of the game's menu, which the pictures are drawn for
@@ -32,7 +35,7 @@ PICTURE_NAMES = {
     "Magic Upgrade (1/4)": "Quarter Magic",
     **dict.fromkeys(BOTTLES, "Bottle"),
     OPEN_FLOODGATE: "Whirlpool",
-    SHINING_LIGHT: "Maiden (Head)",
+    SHINING_LIGHT: "attic-opened",
 }
 BIG_KEY_PICTURE = "Big Key"
 
@@ -44,6 +47,7 @@ class Slot:
     items: tuple[str, ...]
     together: bool = False  # the items share it; otherwise each takes the place of the one before
     start: str | None = None  # picture of what the player has in it from the start
+    empty: str | None = None  # picture greyed out while none of its items is held, where that is not its first item's
     counted: bool = False  # each item is one more of the same thing, up to four: how many are held is put on it
 
 
@@ -67,7 +71,7 @@ EQUIPMENT = [
 ]
 SLOTS = [slot for row in (*MENU, ABILITIES, EQUIPMENT, UPGRADES) for slot in row]
 # Not items: what has been done, under the upgrades
-DONE = [one(OPEN_FLOODGATE), one(SHINING_LIGHT)]
+DONE = [one(OPEN_FLOODGATE), Slot((SHINING_LIGHT,), empty="attic")]
 SWORDS = EQUIPMENT[0].items  # each one's picture has its level on it, 1 to 4
 NUMBER_FROM = 18  # that number is right of this and below it, in a picture 32 across
 NUMBER_EDGE = 2  # how far the edge put round it reaches: one of the picture's own pixels, which are doubled
@@ -91,10 +95,17 @@ SHORT_NAMES = {
 }
 
 
+def picture_file(name: str) -> Path:
+    """The file of a picture: one of the tracker's own, or else one of the randomizer's item pictures."""
+    return OWN_PICTURES.get(name) or PICTURES / f"{name}.gif"
+
+
 @cache
 def picture(name: str) -> QPixmap:
-    """One of the randomizer's item pictures. Read once: every tab's panel shows them, anew on each change."""
-    return QPixmap(str(PICTURES / f"{name}.gif"))
+    """A picture, as high as a cell. Read once: every tab's panel shows them, anew on each change."""
+    read = QPixmap(str(picture_file(name)))
+    # The randomizer's are that high already
+    return read.scaledToHeight(CELL, Qt.TransformationMode.SmoothTransformation) if name in OWN_PICTURES else read
 
 
 def greyed(lit: QPixmap) -> QPixmap:
@@ -113,7 +124,8 @@ def greyed(lit: QPixmap) -> QPixmap:
 
 
 def slot_picture(slot: Slot, held: frozenset[str]) -> QPixmap:
-    """What a slot shows: greyed out, its first item, when none of its items is held and it starts empty."""
+    """What a slot shows. With none of its items held and nothing in it from the start, that is greyed out: its
+    empty picture, or else its first item's."""
     mine = [item for item in slot.items if item in held]
     cell = QPixmap(CELL, CELL)
     cell.fill(Qt.GlobalColor.transparent)
@@ -126,7 +138,7 @@ def slot_picture(slot: Slot, held: frozenset[str]) -> QPixmap:
             painter.drawPixmap(corner + (CELL // 2 - half.width()) // 2, corner, half)
     else:
         item = mine[-1] if mine else slot.items[0]
-        shown = picture(slot.start if slot.start and not mine else PICTURE_NAMES.get(item, item))
+        shown = picture(PICTURE_NAMES.get(item, item) if mine else slot.start or slot.empty or PICTURE_NAMES.get(item, item))
         painter.drawPixmap((CELL - shown.width()) // 2, 0, shown)
         if slot.counted and mine:
             painter.drawPixmap(0, 0, number(len(mine)))
