@@ -101,16 +101,25 @@ def picture_file(name: str) -> Path:
 
 
 @cache
-def picture(name: str) -> QPixmap:
-    """A picture, as high as a cell. Read once: every tab's panel shows them, anew on each change."""
+def picture(name: str, ratio: float = 1.0) -> QPixmap:
+    """A picture, as high as a cell. Read once: every tab's panel shows them, anew on each change.
+
+    ratio: the screen's device pixels per pixel of a cell. One of the tracker's own pictures is larger than a cell
+    in its file, and is scaled once from that to the size it is drawn at on the screen. The randomizer's are a cell
+    high in their files, and are returned as they are for any ratio.
+    """
     read = QPixmap(str(picture_file(name)))
-    # The randomizer's are that high already
-    return read.scaledToHeight(CELL, Qt.TransformationMode.SmoothTransformation) if name in OWN_PICTURES else read
+    if name in OWN_PICTURES:
+        tall = round(CELL * ratio)
+        read = read.scaledToHeight(tall, Qt.TransformationMode.SmoothTransformation)
+        read.setDevicePixelRatio(tall / CELL)
+    return read
 
 
 def greyed(lit: QPixmap) -> QPixmap:
     """A picture as a placeholder: grey and faint."""
     faint = QPixmap(lit.size())
+    faint.setDevicePixelRatio(lit.devicePixelRatio())
     faint.fill(Qt.GlobalColor.transparent)
     painter = QPainter(faint)
     painter.setOpacity(0.4)
@@ -123,23 +132,32 @@ def greyed(lit: QPixmap) -> QPixmap:
     return faint
 
 
-def slot_picture(slot: Slot, held: frozenset[str]) -> QPixmap:
+def slot_picture(slot: Slot, held: frozenset[str], ratio: float = 1.0) -> QPixmap:
     """What a slot shows. With none of its items held and nothing in it from the start, that is greyed out: its
-    empty picture, or else its first item's."""
+    empty picture, or else its first item's.
+
+    ratio: the screen's device pixels per pixel of a cell; see picture(). The pixmap has the pixels of the picture
+    drawn in it: a cell's own for one of the randomizer's, which the label then enlarges for the screen as before,
+    and the screen's for one of the tracker's, which is then shown as it is.
+    """
     mine = [item for item in slot.items if item in held]
-    cell = QPixmap(CELL, CELL)
+    both = slot.together and len(mine) == 2
+    item = mine[-1] if mine else slot.items[0]
+    shown = None if both else picture(PICTURE_NAMES.get(item, item) if mine else slot.start or slot.empty or PICTURE_NAMES.get(item, item), ratio)
+    pixels = shown.devicePixelRatio() if shown else 1.0
+    cell = QPixmap(round(CELL * pixels), round(CELL * pixels))
+    cell.setDevicePixelRatio(pixels)
     cell.fill(Qt.GlobalColor.transparent)
+    # Places are in the cell's own pixels, 0 to CELL, whatever pixels the pixmap has
     painter = QPainter(cell)
-    if slot.together and len(mine) == 2:
+    if shown is None:
         # Both: each at half size, which is the size the game draws them, in opposite corners
         for item, corner in zip(mine, (0, CELL // 2)):
             whole = picture(PICTURE_NAMES.get(item, item))
             half = whole.scaled(whole.width() // 2, whole.height() // 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
             painter.drawPixmap(corner + (CELL // 2 - half.width()) // 2, corner, half)
     else:
-        item = mine[-1] if mine else slot.items[0]
-        shown = picture(PICTURE_NAMES.get(item, item) if mine else slot.start or slot.empty or PICTURE_NAMES.get(item, item))
-        painter.drawPixmap((CELL - shown.width()) // 2, 0, shown)
+        painter.drawPixmap((CELL - round(shown.deviceIndependentSize().width())) // 2, 0, shown)
         if slot.counted and mine:
             painter.drawPixmap(0, 0, number(len(mine)))
     painter.end()
@@ -382,7 +400,7 @@ class ItemsPanel(QWidget):
         self.items, self.small_keys = items, dict(small_keys)
         for slot, label in self.slots:
             mine = [item for item in slot.items if item in self.items]
-            label.setPixmap(slot_picture(slot, self.items))
+            label.setPixmap(slot_picture(slot, self.items, self.devicePixelRatioF()))
             label.setToolTip(", ".join(mine if slot.together else mine[-1:]) or slot.start or slot.items[0])
         hearts = hearts_held(self.items)
         self.hearts.setPixmap(hearts_picture(hearts))
