@@ -24,7 +24,7 @@ from gui.Doors.logic import (
     items_held,
     small_keys,
 )
-from gui.qt.items_panel import BIG_KEY_PICTURE, ITEMS, PICTURE_NAMES, PICTURES, SHORT_NAMES, SLOTS, clicked, picture, slot_picture
+from gui.qt.items_panel import BIG_KEY_PICTURE, CELL, DONE, ITEMS, PICTURE_NAMES, SHORT_NAMES, SLOTS, clicked, picture, picture_file, slot_picture
 
 # After the tracker's own modules, which make the randomizer importable
 from ALttPDoorRandomizer.BaseClasses import CollectionState  # noqa: E402
@@ -35,9 +35,11 @@ def test_every_item_read_has_a_place_and_a_picture():
     # A dungeon's big key is in its column of keys; its map and compass are read and not shown
     assert sorted(placed) == sorted(READABLE - {*BIG_KEYS.values(), *MAPS.values(), *COMPASSES.values()})
     assert list(SHORT_NAMES) == list(BIG_KEYS)
-    pictures = [PICTURE_NAMES.get(item, item) for item in placed] + [slot.start for slot in SLOTS if slot.start] + [BIG_KEY_PICTURE]
+    placed += [item for slot in DONE for item in slot.items]
+    pictures = [PICTURE_NAMES.get(item, item) for item in placed] + [BIG_KEY_PICTURE]
+    pictures += [name for slot in (*SLOTS, *DONE) for name in (slot.start, slot.empty) if name]
     for name in pictures:
-        assert (PICTURES / f"{name}.gif").exists(), name
+        assert picture_file(name).exists(), name
 
 
 def test_every_item_can_be_put_on_a_door():
@@ -114,6 +116,16 @@ def test_the_bottles_cell_counts_them(app):
     assert clicked(bottles, held, -1) == {"Bottle"}
 
 
+def test_a_cell_with_one_of_the_trackers_own_pictures_has_the_screens_pixels(app):
+    # On a screen with two device pixels to each pixel of a cell
+    attic = next(slot for slot in DONE if slot.empty)
+    for held in (frozenset(), frozenset(attic.items)):
+        cell = slot_picture(attic, held, 2.0)
+        assert (cell.width(), cell.devicePixelRatio()) == (2 * CELL, 2.0)
+    # One of the randomizer's pictures has a cell's pixels in its file, and so does its cell
+    assert slot_picture(SLOTS[0], frozenset(), 2.0).width() == CELL
+
+
 def test_the_panel_lights_what_is_held(window):
     page = window.pages["Eastern_Palace"]
     panel = page.items_panel
@@ -184,8 +196,6 @@ def picture_in_cell(name):
     """An item's picture as its slot shows it when held: centred in the cell."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QPainter, QPixmap
-
-    from gui.qt.items_panel import CELL
 
     cell = QPixmap(CELL, CELL)
     cell.fill(Qt.GlobalColor.transparent)

@@ -462,6 +462,29 @@ def test_blind_in_thieves_town_is_only_there_once_the_maiden_is_unmasked():
     model.set_boss(tile, "Moldorm")
     assert model.check_state(name) is CheckState.OPEN
 
+    # Unmasking her takes reaching her in the cell, past its big key door, and the light let in by bombing the
+    # attic's floor. The attic need not be on this map: a seed can put it in another dungeon, so the light is held
+    # once the floor is bombed
+    model.set_boss(tile, "Blind")
+    cell = next(door for door in regions_to_doors["Thieves Blind's Cell"] if door in DOORS)
+    model.add_tile(DOORS[cell].tile, has_been_lit=True)
+    model.add_lobby_door(cell, "Thieves Town 2")
+    model.update()
+    with_the_key = frozenset({"Hammer", "Big Key (Thieves Town)"})
+    model.set_items(with_the_key)
+    assert model.check_state(name) is CheckState.BLOCKED
+    model.set_items(with_the_key | {"Shining Light"})
+    assert model.check_state(name) is CheckState.OPEN
+    model.set_items(frozenset({"Hammer", "Shining Light"}))
+    assert model.check_state(name) is CheckState.BLOCKED
+    # Being able to reach the attic with bombs is not having bombed its floor
+    attic = next(door for door in regions_to_doors["Thieves Attic Window"] if door in DOORS)
+    model.add_tile(DOORS[attic].tile, has_been_lit=True)
+    model.add_lobby_door(attic, "Thieves Town 3")
+    model.update()
+    model.set_items(with_the_key | {"Bombs"})
+    assert model.check_state(name) is CheckState.BLOCKED
+
 
 def test_without_bosses_shuffled_a_boss_room_has_its_own_boss_until_another_is_picked():
     name = "Thieves' Town - Boss"

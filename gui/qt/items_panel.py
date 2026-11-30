@@ -4,15 +4,30 @@ corner of the map, and its tab hides it."""
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
+from pathlib import Path
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPixmap, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
 
-from gui.Doors.logic import BIG_KEYS, BOTTLES, FIRST_HEARTS, HEARTS, MAGIC_BARS, OPEN_FLOODGATE, STARTING_ITEMS, ZELDA_DELIVERED, hearts_held, with_hearts
+from gui.Doors.logic import (
+    BIG_KEYS,
+    BOTTLES,
+    FIRST_HEARTS,
+    HEARTS,
+    MAGIC_BARS,
+    OPEN_FLOODGATE,
+    SHINING_LIGHT,
+    STARTING_ITEMS,
+    ZELDA_DELIVERED,
+    hearts_held,
+    with_hearts,
+)
 from gui.Doors.randomizer import FOLDER
 
 PICTURES = FOLDER / "data" / "itemgfx"  # the randomizer's own, 32 pixels high
+# The tracker's own pictures, for what the randomizer has none of: name -> file. From CodeTracker (data/attic/LICENSE)
+OWN_PICTURES = {name: Path(__file__).parent.parent.parent / "data" / "attic" / f"{name}.png" for name in ("attic", "attic-opened")}
 CELL = 32
 KEY_CELL = 18  # width of a dungeon's column of keys
 PANEL_COLOUR = "#16161a"  # near the black of the game's menu, which the pictures are drawn for
@@ -33,6 +48,7 @@ PICTURE_NAMES = {
     **dict.fromkeys(BOTTLES, "Bottle"),
     OPEN_FLOODGATE: "Whirlpool",
     ZELDA_DELIVERED: "Zelda (Head)",
+    SHINING_LIGHT: "attic-opened",
 }
 BIG_KEY_PICTURE = "Big Key"
 
@@ -44,6 +60,7 @@ class Slot:
     items: tuple[str, ...]
     together: bool = False  # the items share it; otherwise each takes the place of the one before
     start: str | None = None  # picture of what the player has in it from the start
+    empty: str | None = None  # picture greyed out while none of its items is held, where that is not its first item's
     counted: bool = False  # each item is one more of the same thing, up to four: how many are held is put on it
 
 
@@ -67,7 +84,7 @@ EQUIPMENT = [
 ]
 SLOTS = [slot for row in (*MENU, ABILITIES, EQUIPMENT, UPGRADES) for slot in row]
 # Not items: what has been done, under the upgrades
-DONE = [one(OPEN_FLOODGATE), one(ZELDA_DELIVERED)]
+DONE = [one(OPEN_FLOODGATE), Slot((SHINING_LIGHT,), empty="attic"), one(ZELDA_DELIVERED)]
 SWORDS = EQUIPMENT[0].items  # each one's picture has its level on it, 1 to 4
 NUMBER_FROM = 18  # that number is right of this and below it, in a picture 32 across
 NUMBER_EDGE = 2  # how far the edge put round it reaches: one of the picture's own pixels, which are doubled
@@ -91,15 +108,31 @@ SHORT_NAMES = {
 }
 
 
+def picture_file(name: str) -> Path:
+    """The file of a picture: one of the tracker's own, or else one of the randomizer's item pictures."""
+    return OWN_PICTURES.get(name) or PICTURES / f"{name}.gif"
+
+
 @cache
-def picture(name: str) -> QPixmap:
-    """One of the randomizer's item pictures. Read once: every tab's panel shows them, anew on each change."""
-    return QPixmap(str(PICTURES / f"{name}.gif"))
+def picture(name: str, screen_ratio: float = 1.0) -> QPixmap:
+    """A picture, as high as a cell. Read once: every tab's panel shows them, anew on each change.
+
+    screen_ratio: the screen's device pixels per logical pixel. The tracker's own pictures are larger than a cell
+    in their files, and are scaled once from that to the size they are drawn at on the screen. The randomizer's are
+    a cell high in their files, and are returned as they are for any ratio.
+    """
+    read = QPixmap(str(picture_file(name)))
+    if name in OWN_PICTURES:
+        tall = round(CELL * screen_ratio)
+        read = read.scaledToHeight(tall, Qt.TransformationMode.SmoothTransformation)
+        read.setDevicePixelRatio(tall / CELL)
+    return read
 
 
 def greyed(lit: QPixmap) -> QPixmap:
     """A picture as a placeholder: grey and faint."""
     faint = QPixmap(lit.size())
+    faint.setDevicePixelRatio(lit.devicePixelRatio())
     faint.fill(Qt.GlobalColor.transparent)
     painter = QPainter(faint)
     painter.setOpacity(0.4)
@@ -112,26 +145,63 @@ def greyed(lit: QPixmap) -> QPixmap:
     return faint
 
 
-def slot_picture(slot: Slot, held: frozenset[str]) -> QPixmap:
-    """What a slot shows: greyed out, its first item, when none of its items is held and it starts empty."""
-    mine = [item for item in slot.items if item in held]
-    cell = QPixmap(CELL, CELL)
-    cell.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(cell)
-    if slot.together and len(mine) == 2:
-        # Both: each at half size, which is the size the game draws them, in opposite corners
-        for item, corner in zip(mine, (0, CELL // 2)):
-            whole = picture(PICTURE_NAMES.get(item, item))
-            half = whole.scaled(whole.width() // 2, whole.height() // 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
-            painter.drawPixmap(corner + (CELL // 2 - half.width()) // 2, corner, half)
+def slot_picture(slot: Slot, held: frozenset[str], screen_ratio: float = 1.0) -> QPixmap:
+    """What a slot shows for the items held. Greyed out when none of its items are held and it has no picture to
+    start with.
+
+    screen_ratio: the screen's device pixels per logical pixel; see picture().
+    """
+    held_items = [item for item in slot.items if item in held]
+    if slot.together and len(held_items) == 2:
+        cell = draw_two_picture_cell(held_items)
     else:
-        item = mine[-1] if mine else slot.items[0]
-        shown = picture(slot.start if slot.start and not mine else PICTURE_NAMES.get(item, item))
-        painter.drawPixmap((CELL - shown.width()) // 2, 0, shown)
-        if slot.counted and mine:
-            painter.drawPixmap(0, 0, number(len(mine)))
+        cell = draw_single_picture_cell(slot, held_items, screen_ratio)
+    return cell if held_items or slot.start else greyed(cell)
+
+
+def make_empty_cell(pixel_ratio: float = 1.0) -> QPixmap:
+    """A transparent cell. pixel_ratio: the pixmap's device pixels per logical pixel of the cell."""
+    cell = QPixmap(round(CELL * pixel_ratio), round(CELL * pixel_ratio))
+    cell.setDevicePixelRatio(pixel_ratio)
+    cell.fill(Qt.GlobalColor.transparent)
+    return cell
+
+
+def draw_two_picture_cell(items: list[str]) -> QPixmap:
+    """A cell with the pictures of two items in opposite corners, each at half size, which is the size the game
+    draws them. Only the randomizer's pictures are drawn this way, so the cell's device pixel ratio is 1."""
+    cell = make_empty_cell()
+    painter = QPainter(cell)
+    for item, offset in zip(items, (0, CELL // 2)):
+        full_size = picture(PICTURE_NAMES.get(item, item))
+        half_size = full_size.scaled(full_size.width() // 2, full_size.height() // 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
+        painter.drawPixmap(offset + (CELL // 2 - half_size.width()) // 2, offset, half_size)
     painter.end()
-    return cell if mine or slot.start else greyed(cell)
+    return cell
+
+
+def draw_single_picture_cell(slot: Slot, held_items: list[str], screen_ratio: float) -> QPixmap:
+    """A cell with one picture, centred: that of the last of the slot's items that is held, with the number held
+    drawn on it if the slot is counted. With none held, the picture the slot starts with, or its empty picture, or
+    else its first item's.
+
+    The cell has the picture's device pixel ratio: 1 for the randomizer's pictures, which the label then scales for
+    the screen, and the screen's for the tracker's own.
+    """
+    if held_items:
+        name = PICTURE_NAMES.get(held_items[-1], held_items[-1])
+    else:
+        name = slot.start or slot.empty or PICTURE_NAMES.get(slot.items[0], slot.items[0])
+    pixmap = picture(name, screen_ratio)
+    cell = make_empty_cell(pixmap.devicePixelRatio())
+    painter = QPainter(cell)
+    # Positions are in logical pixels, 0 to CELL, whatever the cell's device pixel ratio
+    left = (CELL - round(pixmap.deviceIndependentSize().width())) // 2
+    painter.drawPixmap(left, 0, pixmap)
+    if slot.counted and held_items:
+        painter.drawPixmap(0, 0, number(len(held_items)))
+    painter.end()
+    return cell
 
 
 @cache
@@ -156,8 +226,7 @@ def number(count: int) -> QPixmap:
 
 def hearts_picture(count: int) -> QPixmap:
     """A heart container with how many the player has written on it."""
-    cell = QPixmap(CELL, CELL)
-    cell.fill(Qt.GlobalColor.transparent)
+    cell = make_empty_cell()
     painter = QPainter(cell)
     heart = picture("Heart Container")
     painter.drawPixmap((CELL - heart.width()) // 2, 0, heart)
@@ -376,7 +445,7 @@ class ItemsPanel(QWidget):
         self.items, self.small_keys = items, dict(small_keys)
         for slot, label in self.slots:
             mine = [item for item in slot.items if item in self.items]
-            label.setPixmap(slot_picture(slot, self.items))
+            label.setPixmap(slot_picture(slot, self.items, self.devicePixelRatioF()))
             label.setToolTip(", ".join(mine if slot.together else mine[-1:]) or slot.start or slot.items[0])
         hearts = hearts_held(self.items)
         self.hearts.setPixmap(hearts_picture(hearts))

@@ -23,6 +23,11 @@ ITEMS_LENGTH = PROGRESS_AT + 1 - ITEMS_AT
 # Not an item: the randomizer's name for Zelda having been brought to the sanctuary. The game's progress is 2 from
 # then on, and a seed that is not standard starts with it there (init_open_mode_sram in Rom.py)
 ZELDA_DELIVERED = "Zelda Delivered"
+# Not an item: the randomizer's name for the cracked floor of the attic in Thieves' Town having been bombed, which
+# lets the light into Blind's room. The game marks it in the attic's save data (room 0x65) and Blind's room reads
+# it from there, whichever dungeon a seed has put the attic in
+SHINING_LIGHT = "Shining Light"
+ATTIC_AT, ATTIC_BIT = 0x0CB, 0x01
 # Not an item: the randomizer's name for the dam's lever having been pulled. The game marks it in the save data of
 # the first room of the swamp's palace in the original game, as the water in that room, wherever a seed has the
 # way in lead. In a seed with the dam and the way in to the palace where they were, the game takes the mark away
@@ -132,7 +137,8 @@ def items_held(save: bytes) -> frozenset[str]:
 
 def events_held(rooms: bytes) -> frozenset[str]:
     """What has been done that the randomizer counts as held, from the rooms' save data."""
-    return frozenset({OPEN_FLOODGATE}) if rooms[FLOODGATE_AT] & FLOODGATE_BIT else frozenset()
+    marks = {OPEN_FLOODGATE: (FLOODGATE_AT, FLOODGATE_BIT), SHINING_LIGHT: (ATTIC_AT, ATTIC_BIT)}
+    return frozenset(event for event, (at, bit) in marks.items() if rooms[at] & bit)
 
 
 def small_keys(save: bytes, dungeon: int) -> dict[str, int]:

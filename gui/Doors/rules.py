@@ -34,6 +34,7 @@ from gui.Doors.logic import (
     OPEN_FLOODGATE,
     ORANGE,
     READABLE,
+    SHINING_LIGHT,
     SWORDLESS,
     ZELDA_DELIVERED,
     Rule,
@@ -301,9 +302,12 @@ def read() -> tuple[dict[str, Rule], dict[str, dict[Condition, Rule]], dict[str,
     done_at = {event: location for location, event in gives.items() if list(gives.values()).count(event) == 1 and location in where}
     # Whether Zelda has been delivered is read from the game
     del done_at[ZELDA_DELIVERED]
+    # So is whether the attic's floor has been bombed. A seed can put the attic in another dungeon than Blind's
+    # room, so it cannot be worked out from one dungeon's map
+    del done_at[SHINING_LIGHT]
 
     # Whether the dam's lever has been pulled is read too
-    reader = Reader({*done_at, ZELDA_DELIVERED, OPEN_FLOODGATE})
+    reader = Reader({*done_at, ZELDA_DELIVERED, OPEN_FLOODGATE, SHINING_LIGHT})
     found, sometimes = read_rules(reader)
     walked = {name for names in regions_to_doors.values() for name in names}
     passages = {name: rule for (kind, name), rule in found.items() if kind == "get_entrance" and name in walked and rule is not True}

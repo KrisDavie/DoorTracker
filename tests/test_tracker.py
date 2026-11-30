@@ -368,6 +368,16 @@ def test_the_floodgate_is_open_while_the_game_has_water_in_the_swamps_first_room
     assert "Open Floodgate" not in model.items
 
 
+def test_the_light_shines_in_every_tab_once_the_game_marks_the_attics_floor_as_bombed(window, app, monkeypatch):
+    tile, door = door_facing("No")
+    steps = [("one", reading(tile, door["x"], door["y"])), ("two", reading(tile, door["x"], door["y"]))]
+    # The attic is room 0x65, in whichever dungeon the seed has put it
+    play(window, app, monkeypatch, steps, collected=[("room", 0x65, 0x100)])
+    assert all("Shining Light" in page.model.items for page in window.pages.values())
+    play(window, app, monkeypatch, steps)
+    assert not any("Shining Light" in page.model.items for page in window.pages.values())
+
+
 def test_items_are_read_with_the_menu_up_and_not_with_no_file_loaded(window, app, monkeypatch):
     tile, door = door_facing("No")
     # The game's mode for the file select, a byte that is no mode of the game's, and its mode for its menu and
