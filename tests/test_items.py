@@ -20,7 +20,7 @@ from gui.Doors.logic import (
     items_held,
     small_keys,
 )
-from gui.qt.items_panel import BIG_KEY_PICTURE, DONE, ITEMS, PICTURE_NAMES, SHORT_NAMES, SLOTS, clicked, picture, picture_file, slot_picture
+from gui.qt.items_panel import BIG_KEY_PICTURE, CELL, DONE, ITEMS, PICTURE_NAMES, SHORT_NAMES, SLOTS, clicked, picture, picture_file, slot_picture
 
 
 def test_every_item_read_has_a_place_and_a_picture():
@@ -88,6 +88,16 @@ def test_the_bottles_cell_counts_them(app):
     one, two = slot_picture(bottles, frozenset({"Bottle"})).toImage(), slot_picture(bottles, held).toImage()
     assert one != two and one != picture_in_cell("Bottle")
     assert clicked(bottles, held, -1) == {"Bottle"}
+
+
+def test_a_cell_with_one_of_the_trackers_own_pictures_has_the_screens_pixels(app):
+    # On a screen with two device pixels to each of a cell's
+    attic = next(slot for slot in DONE if slot.empty)
+    for held in (frozenset(), frozenset(attic.items)):
+        cell = slot_picture(attic, held, 2.0)
+        assert (cell.width(), cell.devicePixelRatio()) == (2 * CELL, 2.0)
+    # One of the randomizer's pictures has a cell's pixels in its file, and so does its cell
+    assert slot_picture(SLOTS[0], frozenset(), 2.0).width() == CELL
 
 
 def test_the_panel_lights_what_is_held(window):
@@ -160,8 +170,6 @@ def picture_in_cell(name):
     """An item's picture as its slot shows it when held: centred in the cell."""
     from PySide6.QtCore import Qt
     from PySide6.QtGui import QPainter, QPixmap
-
-    from gui.qt.items_panel import CELL
 
     cell = QPixmap(CELL, CELL)
     cell.fill(Qt.GlobalColor.transparent)
