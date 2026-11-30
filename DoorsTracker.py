@@ -135,6 +135,8 @@ CREDITS = (
     "<p>Auto-tracking is through <a href='https://github.com/alttpo/sni'>SNI</a>.</p>"
     "<p>Enemy pictures from <a href='https://zeldawiki.wiki'>Zelda Wiki</a>, by way of StripesOO7's "
     "<a href='https://github.com/StripesOO7/alttp-ap-poptracker-pack'>ALttP PopTracker pack</a>.</p>"
+    "<p>Attic pictures from codemann8's "
+    "<a href='https://github.com/codemann8/alttpr_codetracker_codemann8'>CodeTracker</a>.</p>"
     "<p>The pictures from The Legend of Zelda: A Link to the Past are copyright Nintendo.</p>"
 )
 
