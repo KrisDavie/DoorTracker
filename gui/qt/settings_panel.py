@@ -141,13 +141,21 @@ OPTIONS = {
 }
 
 STYLE = f"""
-#body {{ background: {PANEL_COLOUR}; border-bottom-left-radius: {CORNER}px; }}
+#tab_row, #body {{ background: {PANEL_COLOUR}; border-bottom-left-radius: {CORNER}px; }}
+#tab_row[open="true"] {{ border-bottom-left-radius: 0; }}
 QPushButton[tab="true"] {{
-    background: {PANEL_COLOUR}; color: {FAINT_COLOUR}; border: none; padding: 3px 12px;
-    border-bottom-left-radius: {CORNER}px; border-bottom-right-radius: {CORNER}px;
+    background: transparent; color: {FAINT_COLOUR}; padding: 4px 12px 2px 12px;
+    border: none; border-bottom: 2px solid transparent;
 }}
-QPushButton[tab="true"][open="true"] {{ color: {TEXT_COLOUR}; border-radius: 0; }}
+QPushButton[tab="true"]:hover {{ color: {TEXT_COLOUR}; }}
+QPushButton[tab="true"][open="true"] {{ color: {TEXT_COLOUR}; border-bottom-color: {TEXT_COLOUR}; }}
 """
+
+
+def restyle(widget: QWidget) -> None:
+    """Apply the style sheet to a widget again. A rule that goes by a property is only looked up when asked."""
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
 
 
 def in_range(option: Option, value: float) -> float:
@@ -170,11 +178,15 @@ class SettingsPanels(QWidget):
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        # The tabs are at the top edge of the map, and the open panel hangs under them
-        tabs = QHBoxLayout()
-        tabs.setSpacing(2)
+        # The tabs are at the top edge of the map, in a row as wide as the open panel, which hangs under it
+        self.tab_row = QWidget()
+        self.tab_row.setObjectName("tab_row")
+        self.tab_row.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        column.addWidget(self.tab_row)
+        tabs = QHBoxLayout(self.tab_row)
+        tabs.setContentsMargins(0, 0, 0, 0)
+        tabs.setSpacing(0)
         tabs.addStretch(1)
-        column.addLayout(tabs)
         self.tabs: dict[str, QPushButton] = {}
         self.bodies: dict[str, QWidget] = {}
         self.controls: dict[str, QCheckBox | QComboBox | QSlider] = {}  # by option
@@ -318,14 +330,14 @@ class SettingsPanels(QWidget):
         self.open(None if self.bodies[name].isVisibleTo(self) else name)
 
     def open(self, name: str | None) -> None:
-        """Open one panel and close the other, or close both. The layout this is in gives it its new size."""
+        """Open one panel and close the others, or close them all. The layout this is in gives it its new size."""
+        self.tab_row.setProperty("open", name is not None)
+        restyle(self.tab_row)
         for panel, body in self.bodies.items():
             body.setVisible(panel == name)
             tab = self.tabs[panel]
             tab.setProperty("open", panel == name)
-            # A style that goes by a property is only looked up again when asked
-            tab.style().unpolish(tab)
-            tab.style().polish(tab)
+            restyle(tab)
 
     def set_light(self, panel: str, colour: str) -> None:
         """Show a dot of this colour on a panel's tab, after its name."""
