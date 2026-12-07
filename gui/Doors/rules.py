@@ -401,12 +401,12 @@ excluded_trap_doors = frozenset(door.name for door in doors_and_portals()[0] if 
 ALWAYS_KEPT_TRAP_DOOR = "Mire Warping Pool ES"
 
 
-def kept_trap_doors(seed: Mapping[str, Any]) -> frozenset[str]:
-    """The trap doors _ensure_tile marks for a seed with these settings."""
-    if seed["trap_door_mode"] == "oneway":
+def kept_trap_doors(settings: Mapping[str, Any]) -> frozenset[str]:
+    """The original trap doors a seed with these settings keeps."""
+    if settings["trap_door_mode"] == "oneway":
         return frozenset({ALWAYS_KEPT_TRAP_DOOR})
-    kept = excluded_trap_doors if seed["trap_door_shuffle"] else original_blocking_trap_doors
-    if seed["trap_door_mode"] == "boss":
+    kept = excluded_trap_doors if settings["trap_door_shuffle"] else original_blocking_trap_doors
+    if settings["trap_door_mode"] == "boss":
         kept -= excluded_trap_doors
     return kept | {ALWAYS_KEPT_TRAP_DOOR}
 boss_rules = read_bosses()

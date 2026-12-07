@@ -276,8 +276,7 @@ def test_a_bomb_mark_on_a_controller_door_applies_to_its_dependent_passage_and_a
 
 def test_the_way_past_ganons_towers_middle_boss_takes_the_cape_when_it_is_trinexx():
     # The supertile's rooms are in a row, joined by doors inside it: GT Quad Pot SW leads to the boss, and past the
-    # boss is the room this door is in. GT Quad Pot SW is a trap door in the original game, so in a seed that has
-    # taken those away
+    # boss is the room this door is in. GT Quad Pot SW is an original trap door, so the seed's settings remove those
     past = "GT Beam Dash ES"
     model = new_model("Ganons_Tower", trap_door_mode="oneway")
     model.add_tile(DOORS[past].tile, has_been_lit=True)

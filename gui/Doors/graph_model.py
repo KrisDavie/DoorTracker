@@ -281,7 +281,7 @@ class GraphModel:
         self.special_doors: dict[str, str] = {}  # door -> icon
         self.bosses: dict[Tile, str] = {}  # boss room -> its boss, as the player picked it or as the seed has it
         self.bosses_revealed: set[Tile] = set()  # the boss rooms that have had the seed's own boss: see reveal_bosses
-        self.edited = False  # set by each method that changes the map's rooms, links, icons, bosses or enemies
+        self.edited = False
         # (kill room, enemy's number) -> the kind the player picked for it: one of kill_rooms.PICKS, or NA
         self.enemies: dict[tuple[str, int], str] = {}
         self.revealed = False  # the map is the seed's own, put here by show_seed
@@ -410,7 +410,7 @@ class GraphModel:
         shown = {Node(*tile) for tile in self.tiles if self.rooms.part_count(tile) == 1}
         self._whole = set()
         if split:
-            # Skip the trap door marks _ensure_tile made
+            # Skip trap door marks on the original trap doors
             used = {door for door, icon in self.special_doors.items() if icon != "Trap Door" or door not in original_blocking_trap_doors}
             for link in self.door_links:
                 used.update((link.door, link.linked_door))
