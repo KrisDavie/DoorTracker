@@ -1,7 +1,7 @@
 """The items panel: the game's item menu with what the player holds lit, and each dungeon's keys. It floats over a
 corner of the map, and its tab hides it."""
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -18,8 +18,8 @@ from gui.Doors.logic import (
     MAGIC_BARS,
     OPEN_FLOODGATE,
     SHINING_LIGHT,
-    STARTING_ITEMS,
     ZELDA_DELIVERED,
+    Progress,
     hearts_held,
     with_hearts,
 )
@@ -327,18 +327,24 @@ class Body(QWidget):
 
 
 class ItemsPanel(QWidget):
-    def __init__(self, parent: QWidget, toggled: Callable[[bool], None], changed: Callable[[frozenset[str], dict[str, int]], None]):
-        """toggled(open): the tab was clicked, to open the panel or to close it.
-        changed(items, small keys): a click in the panel changed what is held to this.
+    def __init__(
+        self,
+        parent: QWidget,
+        progress: Progress,
+        toggled: Callable[[bool], None],
+        changed: Callable[[frozenset[str], dict[str, int]], None],
+    ):
+        """progress: its items and small keys are shown.
+        toggled(open): the tab was clicked, to open the panel or to close it.
+        changed(items, small keys): a click in the panel asks for these to be held.
         """
         super().__init__(parent)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
+        self.progress = progress
         self.toggled = toggled
         self.changed = changed
-        self.items: frozenset[str] = frozenset()  # as last shown
-        self.small_keys: dict[str, int] = {}
         self.tab = Tab()
         # A method, not a lambda: Qt would keep a lambda that holds this panel alive, and with it the window
         self.tab.clicked.connect(self._tab_clicked)
@@ -401,14 +407,14 @@ class ItemsPanel(QWidget):
             columns.append(column)
             self.counts[dungeon], self.big_keys[dungeon] = count, key
         inside.addLayout(spread(columns))
-        self.show_held(STARTING_ITEMS, {})
+        self.show_held()
 
     def _tab_clicked(self) -> None:
         self.toggled(self.body.isHidden())
 
     def _pressed(self, what: object, step: int) -> None:
         """A slot, the hearts, a dungeon's small keys or its big key was clicked (step 1) or right clicked (step -1)."""
-        items, small_keys = self.items, dict(self.small_keys)
+        items, small_keys = self.progress.items, dict(self.progress.small_keys)
         if isinstance(what, Slot):
             items = clicked(what, items, step)
         elif what == "hearts":
@@ -440,18 +446,18 @@ class ItemsPanel(QWidget):
         self.tab.update()
         self.adjustSize()
 
-    def show_held(self, items: frozenset[str], small_keys: Mapping[str, int]) -> None:
+    def show_held(self) -> None:
         """Light what is held."""
-        self.items, self.small_keys = items, dict(small_keys)
+        items = self.progress.items
         for slot, label in self.slots:
-            mine = [item for item in slot.items if item in self.items]
-            label.setPixmap(slot_picture(slot, self.items, self.devicePixelRatioF()))
+            mine = [item for item in slot.items if item in items]
+            label.setPixmap(slot_picture(slot, items, self.devicePixelRatioF()))
             label.setToolTip(", ".join(mine if slot.together else mine[-1:]) or slot.start or slot.items[0])
-        hearts = hearts_held(self.items)
+        hearts = hearts_held(items)
         self.hearts.setPixmap(hearts_picture(hearts))
         self.hearts.setToolTip(f"{hearts} hearts")
         for dungeon, count in self.counts.items():
-            held = self.small_keys.get(dungeon, 0)
+            held = self.progress.small_keys.get(dungeon, 0)
             count.setText(str(held))
             count.setPalette(self.bright if held else self.faint)
-            self.big_keys[dungeon].setPixmap(self.big_key if BIG_KEYS[dungeon] in self.items else self.no_big_key)
+            self.big_keys[dungeon].setPixmap(self.big_key if BIG_KEYS[dungeon] in items else self.no_big_key)

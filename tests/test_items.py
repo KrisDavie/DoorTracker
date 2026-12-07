@@ -8,6 +8,8 @@ from PySide6.QtTest import QTest
 
 from DoorsTracker import IconPicker
 from gui.Doors import seed_settings
+from gui.Doors.checks import checks
+from gui.Doors.graph_model import CheckState
 from gui.Doors.logic import (
     BIG_KEYS,
     BOTTLES,
@@ -136,7 +138,7 @@ def test_the_panel_lights_what_is_held(window):
     assert shown["Hammer"].pixmap().toImage() != picture_in_cell("Hammer")
 
     held = frozenset({"Hammer", "Fighter Sword", "Master Sword", "Big Key (Desert Palace)"})
-    page.set_items(held, {"Desert_Palace": 2})
+    window.set_held(held, {"Desert_Palace": 2})
     assert shown["Fighter Sword"].toolTip() == "Master Sword"  # the better one
     assert shown["Hammer"].pixmap().toImage() == picture_in_cell("Hammer")
     assert shown["Hookshot"].pixmap().toImage() != picture_in_cell("Hookshot")  # greyed out
@@ -166,30 +168,37 @@ def test_clicking_in_the_panel_sets_what_is_held_in_every_tab(window, app):
     shown = {slot.items[0]: label for slot, label in panel.slots}
     left, right = Qt.MouseButton.LeftButton, Qt.MouseButton.RightButton
 
+    # A chest in the other tab that takes the hammer and that dungeon's big key
+    chest = "Thieves' Town - Big Chest"
+    other.model.add_tile(checks[chest]["tile"], has_been_lit=True)
+    assert other.model.check_state(chest) is CheckState.UNROUTED_BLOCKED
+
     QTest.mouseClick(shown["Hammer"], left)
     QTest.mouseClick(panel.counts["Desert_Palace"], left)
     QTest.mouseClick(panel.counts["Desert_Palace"], left)
     QTest.mouseClick(panel.counts["Swamp_Palace"], right)  # not below none
     QTest.mouseClick(panel.big_keys["Thieves_Town"], left)
-    assert other.model.items == STARTING_ITEMS | {"Hammer", "Big Key (Thieves Town)"}
+    assert window.progress.items == STARTING_ITEMS | {"Hammer", "Big Key (Thieves Town)"}
+    assert other.model.check_state(chest) is CheckState.UNROUTED
     assert other.items_panel.counts["Desert_Palace"].text() == "2"
     assert other.items_panel.counts["Swamp_Palace"].text() == "0"
 
     QTest.mouseClick(shown["Hammer"], right)
-    assert other.model.items == STARTING_ITEMS | {"Big Key (Thieves Town)"}
+    assert window.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)"}
+    assert other.model.check_state(chest) is CheckState.UNROUTED_BLOCKED
 
     # Not an item, and it has a cell all the same
     QTest.mouseClick(shown["Open Floodgate"], left)
-    assert other.model.items == STARTING_ITEMS | {"Big Key (Thieves Town)", "Open Floodgate"}
+    assert window.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)", "Open Floodgate"}
     QTest.mouseClick(shown["Open Floodgate"], right)
-    assert other.model.items == STARTING_ITEMS | {"Big Key (Thieves Town)"}
+    assert window.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)"}
 
     # Hearts go up from the three the game starts with, and not back below them
     QTest.mouseClick(panel.hearts, left)
-    assert hearts_held(other.model.items) == 4 and other.items_panel.hearts.toolTip() == "4 hearts"
+    assert hearts_held(window.progress.items) == 4 and other.items_panel.hearts.toolTip() == "4 hearts"
     QTest.mouseClick(panel.hearts, right)
     QTest.mouseClick(panel.hearts, right)
-    assert hearts_held(other.model.items) == 3
+    assert hearts_held(window.progress.items) == 3
 
 
 def picture_in_cell(name):
@@ -207,8 +216,7 @@ def picture_in_cell(name):
 
 
 def test_the_tab_closes_the_panel_in_every_tab_and_it_stays_in_its_corner(window):
-    for page in window.pages.values():
-        page.set_items(frozenset({"Hammer"}), {})
+    window.set_held(frozenset({"Hammer"}), {})
     page, other = window.pages["Eastern_Palace"], window.pages["Desert_Palace"]
     assert not page.items_panel.body.isHidden()
 

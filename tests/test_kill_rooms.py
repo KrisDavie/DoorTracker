@@ -11,7 +11,7 @@ from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, CheckState, DoorState
 from gui.Doors.kill_rooms import KILL_ROOMS, NA, PICKS, ROOMS_BY_TILE, clearing
 from gui.Doors.logic import SWORDLESS, holds
 from gui.Doors.rules import boss_rules
-from support import At, model_leading_to, new_model
+from support import At, hold, model_leading_to, new_model
 
 # In the original game: a red mimic, which dies only to arrows, and two green ones
 ROOM = "PoD Mimics 1"
@@ -59,7 +59,7 @@ def test_a_kill_rooms_door_that_is_a_way_in_to_the_dungeon_takes_no_killing():
     model = new_model("Ganons_Tower")
     way = "GT DMs Room SW"
     model.add_tile(KILL_ROOMS["GT DMs Room"].tile, has_been_lit=True)
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.door_state(way) is DoorState.BLOCKED
     lobbies = dungeon_lobbies[model.tab_world]
     model.annotate(way, next(iter(lobbies)), lobbies)
@@ -137,16 +137,16 @@ def test_item_functionality_reaches_the_bosses_and_the_kill_rooms():
 def test_a_kill_rooms_way_out_takes_killing_the_enemies_it_has():
     model = mimic_room("PoD Mimics 1 SW")
     way = "PoD Mimics 1 NW"
-    model.set_items(frozenset({"Fighter Sword"}))
+    hold(model, frozenset({"Fighter Sword"}))
     assert model.door_state(way) is DoorState.BLOCKED
-    model.set_items(frozenset({"Bow"}))
+    hold(model, frozenset({"Bow"}))
     assert model.door_state(way) is DoorState.OPEN
 
 
 def test_with_enemies_shuffled_a_kill_room_takes_killing_the_enemies_picked_for_it():
     model = mimic_room("PoD Mimics 1 SW", enemy_shuffle=True)
     way = "PoD Mimics 1 NW"
-    model.set_items(frozenset({"Fighter Sword"}))
+    hold(model, frozenset({"Fighter Sword"}))
     # Nothing is known of its enemies yet
     assert model.door_state(way) is DoorState.OPEN
     model.set_enemy(ROOM, RED, "RedMimic")
@@ -163,7 +163,7 @@ def test_only_the_enemies_the_items_do_not_kill_are_marked():
     model = new_model("Castle_Tower", enemy_shuffle=True)
     room = "Tower Gold Knights"
     first, second = (enemy.number for enemy in KILL_ROOMS[room].enemies)
-    model.set_items(frozenset({"Fighter Sword", "Ice Rod"}))
+    hold(model, frozenset({"Fighter Sword", "Ice Rod"}))
     model.set_enemy(room, first, "RedMimic")
     model.set_enemy(room, second, "Stalfos")
     assert model.unkilled(room) == {first}
@@ -171,7 +171,7 @@ def test_only_the_enemies_the_items_do_not_kill_are_marked():
     model.set_enemy(room, first, "Raven")
     model.set_enemy(room, second, "Buzzblob")
     assert model.unkilled(room) == {first, second}
-    model.set_items(frozenset({"Bow"}))
+    hold(model, frozenset({"Bow"}))
     assert model.unkilled(room) == set()
 
 
@@ -179,9 +179,9 @@ def test_a_kill_rooms_door_inside_its_supertile_is_drawn_as_blocked_while_its_en
     model = new_model("Eastern_Palace")
     model.add_tile(KILL_ROOMS["Eastern Single Eyegore"].tile, has_been_lit=True)
     way = "Eastern Single Eyegore NE"
-    model.set_items(frozenset({"Fighter Sword"}))
+    hold(model, frozenset({"Fighter Sword"}))
     assert model.door_state(way) is DoorState.BLOCKED
-    model.set_items(frozenset({"Bow"}))
+    hold(model, frozenset({"Bow"}))
     assert model.door_state(way) is DoorState.INTERIOR
 
 
@@ -190,7 +190,7 @@ def test_a_door_a_seed_can_make_a_trap_door_takes_killing_them_once_marked_as_on
     model = new_model("Eastern_Palace")
     model.add_tile(KILL_ROOMS["Eastern Single Eyegore"].tile, has_been_lit=True)
     model.annotate("Eastern Single Eyegore NE", REACHABLE, [])
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.door_state(way) is DoorState.OPEN
     model.annotate(way, "Trap Door", [])
     assert model.door_state(way) is DoorState.BLOCKED
@@ -199,9 +199,9 @@ def test_a_door_a_seed_can_make_a_trap_door_takes_killing_them_once_marked_as_on
 def test_a_kill_rooms_chest_takes_killing_its_enemies():
     name = "Castle Tower - Room 03"
     model = model_leading_to(name, "Castle_Tower")
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(frozenset({"Fighter Sword"}))
+    hold(model, frozenset({"Fighter Sword"}))
     assert model.check_state(name) is CheckState.OPEN
 
 
@@ -259,11 +259,11 @@ def test_without_enemies_shuffled_the_original_enemies_that_cannot_be_killed_are
         return [(spot.kind, spot.picture) for node in model.nodes() for spot in model.enemy_spots(node) if spot.room == ROOM]
 
     # The game draws the kind as a mimic in this room, and as an Eyegore in Eastern Palace
-    model.set_items(frozenset({"Fighter Sword"}))
+    hold(model, frozenset({"Fighter Sword"}))
     assert drawn() == [("RedEyegoreMimic", "RedMimic")]
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert drawn() == [("RedEyegoreMimic", "RedMimic"), ("GreenEyegoreMimic", "GreenMimic"), ("GreenEyegoreMimic", "GreenMimic")]
-    model.set_items(frozenset({"Bow"}))
+    hold(model, frozenset({"Bow"}))
     assert drawn() == []
 
 

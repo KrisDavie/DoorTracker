@@ -584,7 +584,7 @@ class DoorsItem(QGraphicsItem):
         # hollow when the map does not lead to it yet, grey once collected
         half = CHECK_SIZE / 2
         for check in self.checks:
-            style = CHECK_COLLECTED if check.name in page.top.collected else CHECK_STYLES[page.model.check_state(check.name)]
+            style = CHECK_COLLECTED if check.name in page.model.progress.collected else CHECK_STYLES[page.model.check_state(check.name)]
             painter.setPen(QPen(QColor(style.outline), 1.5))
             painter.setBrush(QColor(style.fill))
             painter.drawRect(QRectF(check.x - half, check.y - half, CHECK_SIZE, CHECK_SIZE))
@@ -596,7 +596,7 @@ class DoorsItem(QGraphicsItem):
                 # hides the square behind it, so it is given more edge
                 tall = CHECK_SIZE - 2 * (POT_EDGE if check.kind == "pot" else CHECK_EDGE)
                 wide = tall * shown.width() / shown.height()
-                painter.setOpacity(0.35 if check.name in page.top.collected else 1.0)
+                painter.setOpacity(0.35 if check.name in page.model.progress.collected else 1.0)
                 draw_pixel_art(painter, QRectF(check.x - wide / 2, check.y - tall / 2, wide, tall), shown)
                 painter.setOpacity(1.0)
         # A boss room's boss. Until the player has picked it, a skull with a question mark on the corner
@@ -1018,7 +1018,7 @@ class GraphPage(QWidget):
         self.top = top
         self.tab_world = tab_world
         self.assets = assets
-        self.model = GraphModel(tab_world, top.settings)
+        self.model = GraphModel(tab_world, top.settings, top.progress)
         for name, attribute in MODEL_OPTIONS.items():
             setattr(self.model, attribute, top.settings[name])
         self.dungeon_name = self.model.dungeon_name
@@ -1051,9 +1051,8 @@ class GraphPage(QWidget):
         self.view = GraphView(self, use_gl=use_gl)
 
         self.status = top.status
-        # The items held, over the bottom right corner of the map; see set_items. Its tab opens and closes it in
-        # every tab
-        self.items_panel = ItemsPanel(self.view, self._items_tab_clicked, top.set_held)
+        # The items held, over the bottom right corner of the map. Its tab opens and closes it in every tab
+        self.items_panel = ItemsPanel(self.view, top.progress, self._items_tab_clicked, top.set_held)
         self.items_panel.set_open(top.settings["show_items"])
         # Only a standard seed has Zelda to deliver
         self.items_panel.show_slot(ZELDA_DELIVERED, top.settings["mode"] == "standard")
@@ -1286,10 +1285,10 @@ class GraphPage(QWidget):
         if self._settling_size and self.model.pos:
             self.fit_view()
 
-    def set_items(self, items: frozenset[str], small_keys: Mapping[str, int]) -> None:
-        """What the player holds. small_keys: how many, by dungeon."""
-        self.model.set_items(items)
-        self.items_panel.show_held(items, small_keys)
+    def held_changed(self) -> None:
+        """The items or small keys in the model's progress changed."""
+        self.model.held_changed()
+        self.items_panel.show_held()
         self._place_items_panel()
         self.scene.update()
 
@@ -1577,7 +1576,7 @@ class GraphPage(QWidget):
         elif hit.node is not None:
             node = hit.node
             if hit.check is not None:
-                text = hit.check + ("   (collected)" if hit.check in self.top.collected else "")
+                text = hit.check + ("   (collected)" if hit.check in self.model.progress.collected else "")
             elif hit.boss is not None:
                 text = f"Boss: {model.boss_of(hit.boss) or '?'}"
             elif hit.enemy is not None:

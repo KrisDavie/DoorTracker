@@ -40,7 +40,7 @@ def test_a_change_is_saved_and_the_next_window_gets_the_map_back(open_window, tm
     page = first.pages[TAB]
     grow(page.model, 3)
     page.model.toggle_expanded(page.model.nodes()[0])
-    first.collected = {"Eastern Palace - Compass Chest"}
+    first.progress.collected = {"Eastern Palace - Compass Chest"}
     page.rebuild()
     QTest.qWait(50)
 
@@ -52,7 +52,7 @@ def test_a_change_is_saved_and_the_next_window_gets_the_map_back(open_window, tm
     second.start_autosave(tmp_path, restore=True)
     model = second.pages[TAB].model
     assert second.seed_hash == "0102030405"
-    assert second.collected == {"Eastern Palace - Compass Chest"}
+    assert second.progress.collected == {"Eastern Palace - Compass Chest"}
     assert links(second) == links(first)
     assert model.kept_expanded == page.model.kept_expanded
     assert positions(model) == {node: (round(x, 1), round(y, 1)) for node, (x, y) in positions(page.model).items()}
@@ -70,11 +70,11 @@ def test_what_is_held_is_saved_with_the_map(open_window, tmp_path, monkeypatch):
     second = open_window()
     second.start_autosave(tmp_path, restore=True)
     page = second.pages[TAB]
-    assert page.model.items == held
+    assert page.model.progress.items == held
     assert page.items_panel.counts["Turtle_Rock"].text() == "2"
     # A file from before what is held was saved
     second.load_data({})
-    assert page.model.items == STARTING_ITEMS
+    assert page.model.progress.items == STARTING_ITEMS
     assert page.items_panel.counts["Turtle_Rock"].text() == "0"
 
 
@@ -82,7 +82,7 @@ def test_a_file_whose_items_cannot_be_read_leaves_the_map_its_seed(window):
     window.seed_seen("aaaaaaaaaa")
     with pytest.raises(ValueError):
         window.load_data({"seed_hash": "bbbbbbbbbb", "collected": ["Eastern Palace - Compass Chest"], "items": 5})
-    assert (window.seed_hash, window.collected) == ("aaaaaaaaaa", set())
+    assert (window.seed_hash, window.progress.collected) == ("aaaaaaaaaa", set())
 
 
 def test_each_seed_keeps_its_own_map(window, tmp_path):
@@ -221,6 +221,21 @@ def test_new_asks_first_when_the_map_would_be_lost(window, tmp_path, monkeypatch
     assert len(asked) == (1 if go_ahead else 2)
 
 
+def test_new_asks_first_when_only_items_or_checks_were_entered(window, monkeypatch):
+    asked = []
+    monkeypatch.setattr(window, "_ask", lambda title, *rest, **more: asked.append(title) or DoorsTracker.NEW_MAP)
+    window.set_collected("Eastern Palace - Compass Chest", True)
+    window.new_map()
+    assert asked == ["Start a new map?"] and window.progress.collected == set()
+    window.set_held(STARTING_ITEMS | {"Hammer"}, {})
+    window.new_map()
+    assert len(asked) == 2 and window.progress.items == STARTING_ITEMS
+    # A small key count clicked up and back down is nothing to ask about
+    window.set_held(STARTING_ITEMS, {"Desert_Palace": 0})
+    window.new_map()
+    assert len(asked) == 2
+
+
 @pytest.mark.parametrize("go_ahead", [True, False])
 def test_new_while_connected_warns_first(window, tmp_path, monkeypatch, go_ahead):
     window.start_autosave(tmp_path, restore=True)
@@ -288,11 +303,12 @@ def test_what_was_read_from_a_game_or_asked_of_it_is_not_carried_to_another(wind
     if change == "a file is opened":
         window.load_data({"seed_hash": "bbbbbbbbbb"})
     elif change == "a new map is started":
+        monkeypatch.setattr(window, "_ask", lambda *args, **more: DoorsTracker.NEW_MAP)
         window.new_map()
     else:
         window.seed_seen("bbbbbbbbbb")
     assert not window.cheat_wanted and not window.seed_map_wanted
-    assert window.pages[TAB].model.items == STARTING_ITEMS
+    assert window.pages[TAB].model.progress.items == STARTING_ITEMS
 
 
 def test_disconnecting_leaves_the_map_and_its_seed_alone(window, monkeypatch):

@@ -9,6 +9,7 @@ from data.worlds_data import dungeon_worlds
 from gui.Doors import seed_map, seed_settings
 from gui.Doors.checks import checks
 from gui.Doors.graph_model import GraphModel
+from gui.Doors.logic import Progress
 from gui.Doors.randomizer import doors_and_portals
 from gui.Doors.rooms import DOORS, INTERIOR_DOORS, SPLIT, SUPERTILES, supertile
 from gui.Doors.rules import check_regions
@@ -93,7 +94,13 @@ def new_model(tab="Turtle_Rock", **flags):
         "boss_shuffle": True,
     }
     settings.update(flags)
-    return GraphModel(dungeon_worlds[tab], settings)
+    return GraphModel(dungeon_worlds[tab], settings, Progress())
+
+
+def hold(model, items):
+    """Make these the items the player holds."""
+    model.progress.items = items
+    model.held_changed()
 
 
 def model_leading_to(name, tab):

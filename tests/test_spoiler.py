@@ -138,8 +138,8 @@ def test_opening_a_spoiler_log_shows_its_map_and_a_file_that_is_neither_changes_
     assert shown == [] and DOORS["Eastern Courtyard N"].tile in model.tiles
     assert model.special_doors["Eastern Courtyard N"] == "Trap Door"
 
-    window.collected = {"Eastern Palace - Compass Chest"}
-    before = (set(model.tiles), dict(model.special_doors), set(window.collected))
+    window.progress.collected = {"Eastern Palace - Compass Chest"}
+    before = (set(model.tiles), dict(model.special_doors), set(window.progress.collected))
     refused = {
         "broken.yaml": "Eastern_Palace:\n  door_links: [\n",
         "empty.yaml": "",
@@ -152,4 +152,4 @@ def test_opening_a_spoiler_log_shows_its_map_and_a_file_that_is_neither_changes_
         (tmp_path / name).write_text(text)
         assert not window.load_file(str(tmp_path / name))
     assert shown == ["File not opened"] * len(refused)
-    assert (set(model.tiles), dict(model.special_doors), set(window.collected)) == before
+    assert (set(model.tiles), dict(model.special_doors), set(window.progress.collected)) == before
