@@ -407,7 +407,7 @@ class ItemsPanel(QWidget):
             columns.append(column)
             self.counts[dungeon], self.big_keys[dungeon] = count, key
         inside.addLayout(spread(columns))
-        self.show_held()
+        self.held_changed()
 
     def _tab_clicked(self) -> None:
         self.toggled(self.body.isHidden())
@@ -446,8 +446,8 @@ class ItemsPanel(QWidget):
         self.tab.update()
         self.adjustSize()
 
-    def show_held(self) -> None:
-        """Light what is held."""
+    def held_changed(self) -> None:
+        """Light what progress holds."""
         items = self.progress.items
         for slot, label in self.slots:
             mine = [item for item in slot.items if item in items]

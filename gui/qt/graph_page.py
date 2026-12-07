@@ -1288,7 +1288,7 @@ class GraphPage(QWidget):
     def held_changed(self) -> None:
         """The items or small keys in the model's progress changed."""
         self.model.held_changed()
-        self.items_panel.show_held()
+        self.items_panel.held_changed()
         self._place_items_panel()
         self.scene.update()
 

@@ -40,7 +40,7 @@ from gui.Doors.bosses import BOSSES
 from gui.Doors.checks import DROPS, Drop, checks
 from gui.Doors.kill_rooms import NA, PICKS
 from gui.Doors.layout import REPEL_RANGE
-from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, SWORDLESS, Progress, events_held, items_held, small_keys
+from gui.Doors.logic import COMPASSES, MAPS, SWORDLESS, Progress, events_held, items_held, small_keys
 from gui.qt.graph_page import Assets, GraphPage
 from gui.qt.settings_panel import FAINT_COLOUR, OPTIONS, SettingsPanels, in_range
 from gui.qt.tab_rows import TabRows
@@ -132,8 +132,6 @@ def read_autosave(file: Path) -> dict[str, Any]:
 
 # What a room counts down, by the save data's table of them -> the setting that says which of them are checks
 COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
-# The items and small keys held on a new map
-NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS, {})
 # What older versions saved among the items held, and is not one: a swordless seed, and a seed with the swamp's dam
 # and palace where they were
 OLD_ITEMS = {SWORDLESS, "swamp in place"}
@@ -738,7 +736,7 @@ class MainWindow(QMainWindow):
             if SWORDLESS in items:
                 seed.setdefault("swordless", True)
             items = frozenset(items) - OLD_ITEMS
-        held = NOTHING_HELD if items is None else (items, dict(keys or {}))
+        held = None if items is None else (items, dict(keys or {}))
         self.seed_hash, self.progress.collected = seed_hash, collected
         self._forget_game(held)
         self._adopt_seed = False
@@ -938,13 +936,16 @@ class MainWindow(QMainWindow):
             page.init_page()
         self._forget_game()
 
-    def _forget_game(self, held: tuple[frozenset[str], dict[str, int]] = NOTHING_HELD) -> None:
+    def _forget_game(self, held: tuple[frozenset[str], dict[str, int]] | None = None) -> None:
         """The map on screen is another one now, or another game's. What was read from the game before, and what
         was asked of it, is not for this one.
 
-        held: the items and small keys the map now on screen was saved with.
+        held: the items and small keys the map now on screen was saved with. None for a new map's.
         """
         self.cheat_wanted = False
+        if held is None:
+            new = Progress()
+            held = new.items, new.small_keys
         if (self.progress.items, self.progress.small_keys) != held:
             self._show_held(*held)
 
