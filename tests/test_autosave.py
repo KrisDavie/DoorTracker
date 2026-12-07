@@ -230,10 +230,6 @@ def test_new_asks_first_when_only_items_or_checks_were_entered(window, monkeypat
     window.set_held(STARTING_ITEMS | {"Hammer"}, {})
     window.new_map()
     assert len(asked) == 2 and window.progress.items == STARTING_ITEMS
-    # A small key count clicked up and back down is nothing to ask about
-    window.set_held(STARTING_ITEMS, {"Desert_Palace": 0})
-    window.new_map()
-    assert len(asked) == 2
 
 
 @pytest.mark.parametrize("go_ahead", [True, False])

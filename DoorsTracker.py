@@ -1056,7 +1056,7 @@ class MainWindow(QMainWindow):
                 return
             # Chosen knowing that: the new map takes the game's seed without a second question
             self._adopt_seed = True
-        elif any(page.model.edited for page in self.pages.values()) or not self.progress.is_empty():
+        elif any(page.model.edited for page in self.pages.values()) or self.progress != Progress():
             # Not connected. A map with a seed stays in that seed's autosave; any other has nowhere to go
             kept = self.seed_hash is not None and self.autosave is not None and self.autosave_on
             if not kept:

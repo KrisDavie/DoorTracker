@@ -129,10 +129,6 @@ class Progress:
     small_keys: dict[str, int] = field(default_factory=dict)  # by dungeon tab
     collected: set[str] = field(default_factory=set)  # checks, pots and enemy drops, by name in gui/Doors/checks.py
 
-    def is_empty(self) -> bool:
-        """Whether it holds only what a new game starts with."""
-        return self.items == STARTING_ITEMS and not any(self.small_keys.values()) and not self.collected
-
 
 def items_held(save: bytes) -> frozenset[str]:
     """The items held, from the ITEMS_LENGTH bytes of save data at ITEMS_AT."""
