@@ -14,7 +14,7 @@ from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, ORANGE, READABLE, ho
 from gui.Doors.rooms import DOORS, SPLIT, SUPERTILES, Node, tile_of
 from gui.Doors.rules import check_regions, check_rules, passage_rules, seeded_rules
 from gui.qt.style import BLOCKED, DOOR_OPEN
-from support import At, model_leading_to, new_model
+from support import At, hold, model_leading_to, new_model
 
 # After the tracker's own modules, which make the randomizer importable
 from ALttPDoorRandomizer import MultiClient, PotShuffle  # noqa: E402
@@ -43,7 +43,7 @@ def test_a_passage_that_takes_a_lever_opens_once_the_lever_can_be_reached():
     model.add_tile(checks[name]["tile"], has_been_lit=True)
     model.add_lobby_door("Swamp Flooded Room Up Stairs", "Swamp_Palace")
     model.update()
-    model.set_items(frozenset({"Flippers", "Hookshot", "Hammer"}))
+    hold(model, frozenset({"Flippers", "Hookshot", "Hammer"}))
     assert model.check_state(name) is CheckState.BLOCKED
     # A way to the part of the room with the lever
     model.add_lobby_door("Swamp Drain Right Up Stairs", "Swamp_Palace")
@@ -71,9 +71,9 @@ def test_items_are_read_from_the_save_data():
 def test_a_check_is_blocked_until_the_item_its_rule_names_is_held():
     name = "Thieves' Town - Big Chest"
     model = model_leading_to(name, "Thieves_Town")
-    model.set_items(frozenset({"Big Key (Thieves Town)"}))
+    hold(model, frozenset({"Big Key (Thieves Town)"}))
     assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(frozenset({"Big Key (Thieves Town)", "Hammer"}))
+    hold(model, frozenset({"Big Key (Thieves Town)", "Hammer"}))
     assert model.check_state(name) is CheckState.OPEN
 
 
@@ -81,11 +81,11 @@ def test_a_check_can_take_a_number_of_hearts():
     # The chest is across spikes: four hearts to walk them, or something that keeps the player from harm
     name = "Misery Mire - Spike Chest"
     model = model_leading_to(name, "Misery_Mire")
-    model.set_items(with_hearts(frozenset(), 3))
+    hold(model, with_hearts(frozenset(), 3))
     assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(with_hearts(frozenset(), 4))
+    hold(model, with_hearts(frozenset(), 4))
     assert model.check_state(name) is CheckState.OPEN
-    model.set_items(frozenset({"Cape"}))
+    hold(model, frozenset({"Cape"}))
     assert model.check_state(name) is CheckState.OPEN
 
 
@@ -93,9 +93,9 @@ def test_a_big_chest_takes_the_big_key_of_the_tab_it_is_on():
     name = "Eastern Palace - Big Chest"
     for tab, key in (("Eastern_Palace", "Big Key (Eastern Palace)"), ("Hyrule_Castle", "Big Key (Escape)")):
         model = model_leading_to(name, tab)
-        model.set_items(frozenset({"Big Key (Desert Palace)"}))
+        hold(model, frozenset({"Big Key (Desert Palace)"}))
         assert model.check_state(name) is CheckState.BLOCKED, tab
-        model.set_items(frozenset({key}))
+        hold(model, frozenset({key}))
         assert model.check_state(name) is CheckState.OPEN, tab
 
 
@@ -107,14 +107,14 @@ def test_a_check_past_a_door_marked_as_a_big_key_door_is_blocked_until_the_big_k
     model.add_lobby_door("Hera Lobby S", "Tower_of_Hera")
     model.add_link("Hera Lobby Key Stairs", "Hera Tile Room Up Stairs")
     without = frozenset(READABLE - {"Big Key (Tower of Hera)"})
-    model.set_items(without)
+    hold(model, without)
     assert model.check_state(name) is CheckState.OPEN
     model.annotate("Hera Lobby Key Stairs", "Big Key Door", [])
     assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(without | {"Big Key (Tower of Hera)"})
+    hold(model, without | {"Big Key (Tower of Hera)"})
     assert model.check_state(name) is CheckState.OPEN
     # The mark is for its own side of the door
-    model.set_items(without)
+    hold(model, without)
     model.remove_annotation("Hera Lobby Key Stairs")
     model.annotate("Hera Tile Room Up Stairs", "Big Key Door", [])
     assert model.check_state(name) is CheckState.OPEN
@@ -127,13 +127,13 @@ def test_the_switch_rooms_door_takes_the_cane_or_the_block_dropped_from_above():
         model.add_tile(DOORS[name].tile, has_been_lit=True)
     model.add_lobby_door("Ice Switch Room ES", "Ice_Palace")
     model.update()
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.door_state(door) is DoorState.BLOCKED
-    model.set_items(frozenset({"Cane of Somaria"}))
+    hold(model, frozenset({"Cane of Somaria"}))
     assert model.door_state(door) is DoorState.OPEN
     # A way to the room the block is pushed down from, which is behind its blue barrier, and on to a crystal switch
     # with something to hit it
-    model.set_items(frozenset({"Hookshot"}))
+    hold(model, frozenset({"Hookshot"}))
     model.add_lobby_door("Ice Crystal Right ES", "Ice_Palace_2")
     model.update()
     assert model.door_state(door) is DoorState.BLOCKED
@@ -149,7 +149,7 @@ def test_the_sanctuarys_north_door_is_only_come_in_by():
         model.add_tile(DOORS[door].tile, has_been_lit=True)
     model.add_lobby_door("Sanctuary S", "Sanctuary")
     model.update()
-    model.set_items(frozenset(READABLE))
+    hold(model, frozenset(READABLE))
     assert model.door_state("Sanctuary N") is DoorState.BLOCKED
     model.add_link(*link)
     assert model.door_state("Sewers Pull Switch Down Stairs") is DoorState.BLOCKED
@@ -159,7 +159,7 @@ def test_the_sanctuarys_north_door_is_only_come_in_by():
         model.add_tile(DOORS[door].tile, has_been_lit=True)
     model.add_lobby_door("Sewers Pull Switch Down Stairs", "Sanctuary")
     model.add_link(*link)
-    model.set_items(frozenset(READABLE))
+    hold(model, frozenset(READABLE))
     assert model.door_state("Sanctuary S") is DoorState.OPEN
 
 
@@ -169,11 +169,11 @@ def test_a_door_marked_as_a_trap_door_takes_what_the_randomizer_has_for_it_as_on
     model.add_tile(DOORS[door].tile, has_been_lit=True)
     model.add_lobby_door("Ice Switch Room SE", "Ice_Palace")
     model.update()
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.door_state(door) is DoorState.OPEN
     model.annotate(door, "Trap Door", [])
     assert model.door_state(door) is DoorState.BLOCKED
-    model.set_items(frozenset({"Cane of Somaria"}))
+    hold(model, frozenset({"Cane of Somaria"}))
     assert model.door_state(door) is DoorState.OPEN
 
 
@@ -182,7 +182,7 @@ def test_a_door_marked_as_a_trap_door_is_no_way_out_unless_it_is_one_in_the_rand
     model.add_tile(DOORS["Eastern Cannonball N"].tile, has_been_lit=True)
     model.add_lobby_door("Eastern Cannonball S", "Eastern_Palace")
     model.update()
-    model.set_items(frozenset(READABLE))
+    hold(model, frozenset(READABLE))
     model.annotate("Eastern Cannonball N", "Trap Door", [])
     assert model.door_state("Eastern Cannonball N") is DoorState.BLOCKED
     # One of the original game's trap doors, which opens
@@ -190,7 +190,7 @@ def test_a_door_marked_as_a_trap_door_is_no_way_out_unless_it_is_one_in_the_rand
     model.add_tile(DOORS["Eastern Lobby Bridge N"].tile, has_been_lit=True)
     model.add_lobby_door("Eastern Lobby Bridge S", "Eastern_Palace")
     model.update()
-    model.set_items(frozenset(READABLE))
+    hold(model, frozenset(READABLE))
     model.annotate("Eastern Lobby Bridge N", "Trap Door", [])
     assert model.door_state("Eastern Lobby Bridge N") is DoorState.OPEN
 
@@ -220,10 +220,10 @@ def test_a_door_marked_as_a_bomb_or_dash_door_takes_what_opens_one():
     model.update()
     for mark, opened_by in (("Bomb Door", [{"Bombs"}]), ("Dash Door", [{"Bombs"}, {"Pegasus Boots"}])):
         model.annotate(door, mark, [])
-        model.set_items(frozenset())
+        hold(model, frozenset())
         assert model.door_state(door) is DoorState.BLOCKED, mark
         for items in opened_by:
-            model.set_items(frozenset(items))
+            hold(model, frozenset(items))
             assert model.door_state(door) is DoorState.OPEN, (mark, items)
 
 
@@ -236,7 +236,7 @@ def test_a_bomb_or_dash_mark_is_for_its_own_side_of_the_door():
     model.add_lobby_door("Eastern Darkness NE", "Eastern_Palace")
     model.add_link(marked, other)
     model.annotate(marked, "Bomb Door", [])
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.door_state(past) is DoorState.OPEN
 
 
@@ -246,14 +246,14 @@ def test_a_door_another_region_can_go_out_by_is_come_in_by_to_its_own_region():
     model = new_model("Ice_Palace")
     model.add_tile(DOORS["Ice Cross Bottom SE"].tile, has_been_lit=True)
     model.add_lobby_door("Ice Cross Right ES", "Ice_Palace")
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.door_state("Ice Cross Bottom SE") is DoorState.OPEN
     assert model.door_state("Ice Floor Switch Up Stairs") is DoorState.UNROUTED
     # and from the left arm, come in to by those stairs, the south door is a way out and the east one is not
     model = new_model("Ice_Palace")
     model.add_tile(DOORS["Ice Cross Bottom SE"].tile, has_been_lit=True)
     model.add_lobby_door("Ice Floor Switch Up Stairs", "Ice_Palace")
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.door_state("Ice Cross Bottom SE") is DoorState.OPEN
     assert model.door_state("Ice Cross Right ES") is DoorState.UNROUTED
 
@@ -263,13 +263,13 @@ def test_a_bomb_mark_on_a_controller_door_applies_to_its_dependent_passage_and_a
     model = new_model("Misery_Mire")
     model.add_tile(DOORS["Mire Falling Bridge WS"].tile, has_been_lit=True)
     model.add_lobby_door("Mire Falling Bridge W", "Misery_Mire")
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.door_state("Mire Lone Shooter WS") is DoorState.OPEN
     model.annotate("Mire Falling Bridge WS", "Bomb Door", [])
     assert model.door_state("Mire Lone Shooter WS") is DoorState.BLOCKED
-    model.set_items(frozenset({"Bombs"}))
+    hold(model, frozenset({"Bombs"}))
     assert model.door_state("Mire Lone Shooter WS") is DoorState.OPEN
-    model.set_items(frozenset())
+    hold(model, frozenset())
     model.annotate("Mire Falling Bridge WS", "Trap Door", [])
     assert model.door_state("Mire Lone Shooter WS") is DoorState.OPEN
 
@@ -283,13 +283,13 @@ def test_the_way_past_ganons_towers_middle_boss_takes_the_cape_when_it_is_trinex
     model.add_lobby_door("GT Quad Pot Up Stairs", "Ganons_Tower")
     model.update()
     without = frozenset(READABLE - {"Cape"})
-    model.set_items(without)
+    hold(model, without)
     assert model.door_state(past) is DoorState.OPEN
     model.set_boss(DOORS[past].tile, "Armos Knights")
     assert model.door_state(past) is DoorState.OPEN
     model.set_boss(DOORS[past].tile, "Trinexx")
     assert model.door_state(past) is DoorState.BLOCKED
-    model.set_items(without | {"Cape"})
+    hold(model, without | {"Cape"})
     assert model.door_state(past) is DoorState.OPEN
 
 
@@ -309,13 +309,13 @@ def test_the_seeds_settings_reach_a_model_as_what_its_rules_ask_for():
     # The freezor chest's room, entered by its own door: Bombos melts the freezor in a swordless seed alone
     name = "Ice Palace - Freezor Chest"
     model = model_leading_to(name, "Ice_Palace")
-    model.set_items(frozenset({"Bombos"}))
+    hold(model, frozenset({"Bombos"}))
     assert model.check_state(name) is CheckState.BLOCKED
     model.settings["swordless"] = True
     model.update()
     assert model.check_state(name) is CheckState.OPEN
     # What is held is still only what the player holds
-    assert model.items == {"Bombos"}
+    assert model.progress.items == {"Bombos"}
 
 
 def test_the_chests_past_the_gap_in_the_dms_room_take_the_hookshot():
@@ -345,7 +345,7 @@ def test_the_chests_in_the_two_cells_take_the_big_key():
         model.add_lobby_door(way_in, tab)
         model.update()
         assert model.check_state(name) is CheckState.BLOCKED, name
-        model.set_items(frozenset({key}))
+        hold(model, frozenset({key}))
         assert model.check_state(name) is CheckState.OPEN, name
 
 
@@ -366,7 +366,7 @@ def test_the_throne_rooms_tapestry_is_closed_in_a_standard_seed_until_zelda_can_
     model.add_lobby_door("Hyrule Dungeon Cellblock Up Stairs", "Hyrule_Castle")
     model.update()
     assert model.door_state(behind) is DoorState.BLOCKED
-    model.set_items(frozenset({"Big Key (Escape)"}))
+    hold(model, frozenset({"Big Key (Escape)"}))
     assert model.door_state(behind) is DoorState.OPEN
 
 
@@ -381,7 +381,7 @@ def test_an_unlinked_door_is_unrouted_until_the_map_leads_to_it_and_blocked_unti
     model.add_lobby_door("TR Hub SW", "Turtle_Rock")
     model.update()
     assert model.door_state(door) is DoorState.BLOCKED
-    model.set_items(frozenset({"Cane of Somaria"}))
+    hold(model, frozenset({"Cane of Somaria"}))
     assert model.door_state(door) is DoorState.OPEN
 
 
@@ -413,13 +413,13 @@ def test_a_check_past_a_passage_is_blocked_until_the_item_for_the_passage_is_hel
     model.add_lobby_door("Swamp Lobby S", "Swamp_Palace")
     model.update()
     # The sword is for the enemies by the chest, which it takes killing
-    model.set_items(frozenset({"Fighter Sword"}))
+    hold(model, frozenset({"Fighter Sword"}))
     assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(frozenset({"Fighter Sword", "Flippers"}))
+    hold(model, frozenset({"Fighter Sword", "Flippers"}))
     assert model.check_state(name) is CheckState.BLOCKED
     # The moat has water once the dam's lever is pulled. That is all it takes: the randomizer also asks for the
     # mirror where the water would be gone again by the time the player walked in, which the game's own mark says
-    model.set_items(frozenset({"Fighter Sword", "Flippers", "Open Floodgate"}))
+    hold(model, frozenset({"Fighter Sword", "Flippers", "Open Floodgate"}))
     assert model.check_state(name) is CheckState.OPEN
 
 
@@ -442,7 +442,7 @@ def test_a_door_marked_as_somewhere_the_player_can_get_to_is_a_way_in():
     model.add_tile(checks[name]["tile"], has_been_lit=True)
     model.update()
     # For the enemies by the chest, which it takes killing
-    model.set_items(frozenset({"Fighter Sword"}))
+    hold(model, frozenset({"Fighter Sword"}))
     assert model.check_state(name) is CheckState.UNROUTED
     model.annotate(next(door for door in regions_to_doors[check_regions[name]] if door in DOORS), REACHABLE, [])
     assert model.check_state(name) is CheckState.OPEN
@@ -455,12 +455,12 @@ def test_a_boss_rooms_drops_take_beating_the_boss_picked_for_it():
     model.add_tile(tile, has_been_lit=True)
     model.add_lobby_door(next(door for door in regions_to_doors["Eastern Boss"] if door in DOORS), "Eastern")
     model.update()
-    model.set_items(frozenset())
+    hold(model, frozenset())
     # A boss not picked counts as beaten
     assert model.check_state(name) is CheckState.OPEN and model.can_beat_boss(tile)
     model.set_boss(tile, "Moldorm")
     assert model.check_state(name) is CheckState.BLOCKED and not model.can_beat_boss(tile)
-    model.set_items(frozenset({"Hammer"}))
+    hold(model, frozenset({"Hammer"}))
     assert model.check_state(name) is CheckState.OPEN and model.can_beat_boss(tile)
 
 
@@ -472,7 +472,7 @@ def test_blind_in_thieves_town_is_only_there_once_the_maiden_is_unmasked():
     model.add_lobby_door(next(door for door in regions_to_doors["Thieves Boss"] if door in DOORS), "Thieves Town")
     model.update()
     # A weapon that beats him, and no way to have unmasked the maiden: that is done elsewhere in the dungeon
-    model.set_items(frozenset({"Hammer"}))
+    hold(model, frozenset({"Hammer"}))
     model.set_boss(tile, "Blind")
     assert model.check_state(name) is CheckState.BLOCKED
     # Any other boss is just fought
@@ -488,18 +488,18 @@ def test_blind_in_thieves_town_is_only_there_once_the_maiden_is_unmasked():
     model.add_lobby_door(cell, "Thieves Town 2")
     model.update()
     with_the_key = frozenset({"Hammer", "Big Key (Thieves Town)"})
-    model.set_items(with_the_key)
+    hold(model, with_the_key)
     assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(with_the_key | {"Shining Light"})
+    hold(model, with_the_key | {"Shining Light"})
     assert model.check_state(name) is CheckState.OPEN
-    model.set_items(frozenset({"Hammer", "Shining Light"}))
+    hold(model, frozenset({"Hammer", "Shining Light"}))
     assert model.check_state(name) is CheckState.BLOCKED
     # Being able to reach the attic with bombs is not having bombed its floor
     attic = next(door for door in regions_to_doors["Thieves Attic Window"] if door in DOORS)
     model.add_tile(DOORS[attic].tile, has_been_lit=True)
     model.add_lobby_door(attic, "Thieves Town 3")
     model.update()
-    model.set_items(with_the_key | {"Bombs"})
+    hold(model, with_the_key | {"Bombs"})
     assert model.check_state(name) is CheckState.BLOCKED
 
 
@@ -510,7 +510,7 @@ def test_without_bosses_shuffled_a_boss_room_has_its_own_boss_until_another_is_p
     model.add_tile(tile, has_been_lit=True)
     model.add_lobby_door(next(door for door in regions_to_doors["Thieves Boss"] if door in DOORS), "Thieves Town")
     model.update()
-    model.set_items(frozenset({"Hammer"}))
+    hold(model, frozenset({"Hammer"}))
     # Blind, who is only there once the maiden is unmasked
     assert model.boss_of(tile) == "Blind" and model.check_state(name) is CheckState.BLOCKED
     model.set_boss(tile, "Moldorm")
@@ -561,7 +561,7 @@ def test_a_check_the_map_does_not_lead_to_that_takes_an_item_not_held_is_both():
     model = new_model("Thieves_Town")
     model.add_tile(checks[name]["tile"], has_been_lit=True)
     model.update()
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.check_state(name) is CheckState.UNROUTED_BLOCKED
 
 
@@ -572,7 +572,7 @@ def test_a_fall_is_not_a_way_back_up():
         model = new_model("Ice_Palace")
         model.add_tile(checks[name]["tile"], has_been_lit=True)
         model.add_lobby_door("Ice Big Chest View ES", "Ice_Palace")
-        model.set_items(frozenset({"Fire Rod"}))  # to melt the freezor
+        hold(model, frozenset({"Fire Rod"}))  # to melt the freezor
         # A fall the tracker saw is kept as a link, either way round
         model.add_link(*fall)
         assert model.check_state(name) is CheckState.UNROUTED, fall
@@ -596,9 +596,9 @@ def test_a_crystal_barrier_is_passed_once_its_switch_can_be_hit():
     model.add_tile(checks[name]["tile"], has_been_lit=True)
     model.add_lobby_door("Hera Lobby S", "Tower_of_Hera")
     model.update()
-    model.set_items(frozenset())
+    hold(model, frozenset())
     assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(frozenset({"Fighter Sword"}))
+    hold(model, frozenset({"Fighter Sword"}))
     assert model.check_state(name) is CheckState.OPEN
 
 
@@ -609,14 +609,14 @@ def test_how_the_crystal_barriers_are_left_is_carried_into_the_next_room():
     alone.add_tile(checks[name]["tile"], has_been_lit=True)
     alone.add_lobby_door("Hera Tile Room Up Stairs", "Tower_of_Hera")
     alone.update()
-    alone.set_items(frozenset(READABLE))
+    hold(alone, frozenset(READABLE))
     assert alone.check_state(name) is CheckState.BLOCKED
 
     below_the_lobby = new_model("Tower_of_Hera")
     below_the_lobby.add_tile(checks[name]["tile"], has_been_lit=True)
     below_the_lobby.add_lobby_door("Hera Lobby S", "Tower_of_Hera")
     below_the_lobby.add_link("Hera Lobby Key Stairs", "Hera Tile Room Up Stairs")
-    below_the_lobby.set_items(frozenset(READABLE))
+    hold(below_the_lobby, frozenset(READABLE))
     assert below_the_lobby.check_state(name) is CheckState.OPEN
 
 
@@ -698,8 +698,8 @@ def test_a_check_is_named_on_hover_and_collected_by_clicking(window, app):
     # A click collects it, a right click takes that back; a second click changes nothing
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=on_it)
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=on_it)
-    assert window.collected == {name}
+    assert window.progress.collected == {name}
     page.set_hover(page.hit_at(At(on_it)))
     assert page.status.text() == f"{name}   (collected)"
     QTest.mouseClick(viewport, Qt.MouseButton.RightButton, pos=on_it)
-    assert window.collected == set()
+    assert window.progress.collected == set()

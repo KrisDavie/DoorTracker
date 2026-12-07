@@ -338,18 +338,17 @@ def test_checks_the_game_has_flagged_are_collected(window, app, monkeypatch):
     noise = [("room", 0xA8, 0x8000)]
 
     play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], collected=list(flagged.values()) + noise)
-    assert window.collected == set(flagged)
+    assert window.progress.collected == set(flagged)
 
 
-def test_the_items_the_game_holds_reach_every_tab(window, app, monkeypatch):
+def test_the_items_the_game_holds_are_read(window, app, monkeypatch):
     tile, door = door_facing("No")
     in_game = reading(tile, door["x"], door["y"])
-    assert window.pages[TAB].model.items == STARTING_ITEMS
+    assert window.progress.items == STARTING_ITEMS
 
     # The hammer, and the mitts, which also lift what the glove lifts
     play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2})
-    for page in window.pages.values():
-        assert page.model.items == {"Hammer", "Power Glove", "Titans Mitts"}
+    assert window.progress.items == {"Hammer", "Power Glove", "Titans Mitts"}
     # What the game shows of the seed's settings is not held: it sets them. Zelda still to deliver is a standard
     # seed
     assert (window.settings["mode"], window.settings["swordless"]) == ("standard", False)
@@ -363,19 +362,19 @@ def test_the_floodgate_is_open_while_the_game_has_water_in_the_swamps_first_room
     steps = [("one", reading(tile, door["x"], door["y"])), ("two", reading(tile, door["x"], door["y"]))]
     model = window.pages[TAB].model
     play(window, app, monkeypatch, steps, collected=[("room", 0x28, 0x100)])
-    assert "Open Floodgate" in model.items
+    assert "Open Floodgate" in model.progress.items
     play(window, app, monkeypatch, steps)
-    assert "Open Floodgate" not in model.items
+    assert "Open Floodgate" not in model.progress.items
 
 
-def test_the_light_shines_in_every_tab_once_the_game_marks_the_attics_floor_as_bombed(window, app, monkeypatch):
+def test_the_light_shines_once_the_game_marks_the_attics_floor_as_bombed(window, app, monkeypatch):
     tile, door = door_facing("No")
     steps = [("one", reading(tile, door["x"], door["y"])), ("two", reading(tile, door["x"], door["y"]))]
     # The attic is room 0x65, in whichever dungeon the seed has put it
     play(window, app, monkeypatch, steps, collected=[("room", 0x65, 0x100)])
-    assert all("Shining Light" in page.model.items for page in window.pages.values())
+    assert "Shining Light" in window.progress.items
     play(window, app, monkeypatch, steps)
-    assert not any("Shining Light" in page.model.items for page in window.pages.values())
+    assert "Shining Light" not in window.progress.items
 
 
 def test_items_are_read_with_the_menu_up_and_not_with_no_file_loaded(window, app, monkeypatch):
@@ -386,7 +385,7 @@ def test_items_are_read_with_the_menu_up_and_not_with_no_file_loaded(window, app
         paused = reading(tile, door["x"], door["y"]) | {"gamemode": mode}
         play(window, app, monkeypatch, [("one", paused), ("two", paused)], equipment={0x34B: 1})
         model = window.pages[TAB].model
-        assert ("Hammer" in model.items) is read, mode
+        assert ("Hammer" in model.progress.items) is read, mode
         # The player is not followed in either
         assert model.player is None, mode
 
@@ -493,7 +492,7 @@ def test_a_map_opened_while_the_tracker_waits_for_a_read_gets_nothing_from_that_
     )
     assert window.seed_hash == "eeeeeeeeee"
     model = window.pages[TAB].model
-    assert tile not in model.tiles and model.player is None and window.collected == set() and model.items == STARTING_ITEMS
+    assert tile not in model.tiles and model.player is None and window.progress.collected == set() and model.progress.items == STARTING_ITEMS
 
 
 def supertile_with_doors_facing(*facings):

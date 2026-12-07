@@ -33,7 +33,7 @@ from gui.Doors.seed_map import OWN_BOSSES
 from gui.Doors.checks import BIG_KEY_DROPS, Drop, checks
 from gui.Doors.kill_rooms import KILL_CHECKS, KILL_ROOMS, NA, ROOMS_BY_TILE, clearing
 from gui.Doors.layout import LINK_GAP, REPEL_RANGE, enclosing_circle
-from gui.Doors.logic import BIG_KEYS, EITHER, ORANGE, STARTING_ITEMS, Rule, combine, holds
+from gui.Doors.logic import BIG_KEYS, EITHER, ORANGE, Progress, Rule, combine, holds
 from gui.Doors.rules import (
     Condition,
     big_key_passages,
@@ -245,17 +245,17 @@ class Blocks:
 class GraphModel:
     """One dungeon tab: tracked data, blocks and positions."""
 
-    def __init__(self, tab_world: World, settings: dict[str, bool]):
+    def __init__(self, tab_world: World, settings: dict[str, bool], progress: Progress):
         self.tab_world = tab_world
         self.dungeon_name = [k for k, v in dungeon_worlds.items() if v == tab_world][0]
         self.settings = settings
+        self.progress = progress
         self.show_all_doors = False
         self.linking = False  # a link is being made: every door is shown, to pick its other end from
         self.auto_join = True
         self.spacing = float(REPEL_RANGE)  # repulsion reach
         self.leaf_pull = 2.5  # pull boost for blocks linked to a single other block
         self.repulsion = "rooms"  # "circles": each block repels as one enclosing circle
-        self.items = STARTING_ITEMS  # what the player holds
         self._shown_rooms = rooms.Rooms(True, whole=self.is_hidden_dark)
         self.reset()
 
@@ -1120,14 +1120,14 @@ class GraphModel:
         starts = [door for door in self.lobby_door_names() if not self.assumed(door)]
         self._routed, _, self._routed_doors = self._walk(starts, None)
         # The rules ask for what holds in the seed as they ask for items
-        self._reachable, self._held, self._passable_doors = self._walk(starts, self.items | seed_settings.facts(self.settings))
+        self._reachable, self._held, self._passable_doors = self._walk(starts, self.progress.items | seed_settings.facts(self.settings))
         # For a check the map does not lead to, what gets done on the way to it is not known: only items are asked
         self._held_unrouted = self._held | EVENTS
         self._unkilled = {room: self._unkillable(room) for room in KILL_ROOMS}
         self._kill_locked = {way for way, room in self._kill_ways().items() if self._unkilled[room]}
 
-    def set_items(self, items: frozenset[str]) -> None:
-        self.items = items
+    def held_changed(self) -> None:
+        """Recompute reach after progress.items changed."""
         self._find_reach()
 
     def check_state(self, name: str) -> CheckState:

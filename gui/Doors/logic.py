@@ -1,6 +1,7 @@
 """What the player holds, and whether that meets one of the randomizer's rules (gui/Doors/rules.py)."""
 
 from collections.abc import Mapping
+from dataclasses import dataclass, field
 
 from data.worlds_data import dungeon_worlds
 from gui.Doors.randomizer import dungeon_name, tables_in
@@ -118,6 +119,15 @@ def with_hearts(items: frozenset[str], count: int) -> frozenset[str]:
 
 # What is held on a new map
 STARTING_ITEMS = with_hearts(frozenset(), FIRST_HEARTS)
+
+
+@dataclass
+class Progress:
+    """What the player has in the game. The window, every dungeon's model and every items panel share one."""
+
+    items: frozenset[str] = STARTING_ITEMS
+    small_keys: dict[str, int] = field(default_factory=dict)  # by dungeon tab
+    collected: set[str] = field(default_factory=set)  # checks, pots and enemy drops, by name in gui/Doors/checks.py
 
 
 def items_held(save: bytes) -> frozenset[str]:

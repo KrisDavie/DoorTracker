@@ -40,7 +40,7 @@ from gui.Doors.bosses import BOSSES
 from gui.Doors.checks import DROPS, Drop, checks
 from gui.Doors.kill_rooms import NA, PICKS
 from gui.Doors.layout import REPEL_RANGE
-from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, SWORDLESS, events_held, items_held, small_keys
+from gui.Doors.logic import COMPASSES, MAPS, SWORDLESS, Progress, events_held, items_held, small_keys
 from gui.qt.graph_page import Assets, GraphPage
 from gui.qt.settings_panel import FAINT_COLOUR, OPTIONS, SettingsPanels, in_range
 from gui.qt.tab_rows import TabRows
@@ -132,8 +132,6 @@ def read_autosave(file: Path) -> dict[str, Any]:
 
 # What a room counts down, by the save data's table of them -> the setting that says which of them are checks
 COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
-# The items and small keys held on a new map
-NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS, {})
 # What older versions saved among the items held, and is not one: a swordless seed, and a seed with the swamp's dam
 # and palace where they were
 OLD_ITEMS = {SWORDLESS, "swamp in place"}
@@ -356,10 +354,8 @@ class MainWindow(QMainWindow):
         self._latest: str | None = None  # autosave file the next launch loads, as LATEST says
         self.autosave_on: bool = self.settings["autosave"]  # File -> Autosave, for this run
         self.seed_hash: str | None = None  # of the game the map was made on, once known; kept in the tracker file
-        # Checks collected, with pots emptied and enemy drops taken, by name in gui/Doors/checks.py; kept in the
-        # tracker file
-        self.collected: set[str] = set()
-        self._held: tuple[frozenset[str], dict[str, int]] = NOTHING_HELD  # the items and small keys: read, clicked, or loaded with the map
+        # Read from the game, clicked, or loaded with the map. Kept in the tracker file
+        self.progress = Progress()
         self._player_heads: list[QPixmap] = []  # see player_sprite_read
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
@@ -530,7 +526,7 @@ class MainWindow(QMainWindow):
 
         items: MAPS or COMPASSES.
         """
-        return {tab for tab, item in items.items() if item in self._held[0]} if self.settings[option] else set()
+        return {tab for tab, item in items.items() if item in self.progress.items} if self.settings[option] else set()
 
     def _rooms_for(self) -> list[GraphPage]:
         """The tabs to give their dungeon's rooms from the seed's own map: every tab for the cheat, and a tab
@@ -740,8 +736,8 @@ class MainWindow(QMainWindow):
             if SWORDLESS in items:
                 seed.setdefault("swordless", True)
             items = frozenset(items) - OLD_ITEMS
-        held = NOTHING_HELD if items is None else (items, dict(keys or {}))
-        self.seed_hash, self.collected = seed_hash, collected
+        held = None if items is None else (items, dict(keys or {}))
+        self.seed_hash, self.progress.collected = seed_hash, collected
         self._forget_game(held)
         self._adopt_seed = False
         for dungeon, dungeon_data in data.items():
@@ -769,9 +765,8 @@ class MainWindow(QMainWindow):
         data: dict[str, Any] = {dungeon: page.return_connections() for dungeon, page in self.pages.items()}
         if self.seed_hash is not None:
             data["seed_hash"] = self.seed_hash
-        data["collected"] = sorted(self.collected)
-        items, keys = self._held
-        data["items"], data["small_keys"] = sorted(items), dict(keys)
+        data["collected"] = sorted(self.progress.collected)
+        data["items"], data["small_keys"] = sorted(self.progress.items), dict(self.progress.small_keys)
         data["seed"] = {name: self.settings[name] for name in seed_settings.DEFAULTS}
         return data
 
@@ -936,19 +931,22 @@ class MainWindow(QMainWindow):
         return buttons.get(box.clickedButton(), answers[-1])
 
     def _clear_map(self) -> None:
-        self.collected = set()
+        self.progress.collected = set()
         for page in self.pages.values():
             page.init_page()
         self._forget_game()
 
-    def _forget_game(self, held: tuple[frozenset[str], dict[str, int]] = NOTHING_HELD) -> None:
+    def _forget_game(self, held: tuple[frozenset[str], dict[str, int]] | None = None) -> None:
         """The map on screen is another one now, or another game's. What was read from the game before, and what
         was asked of it, is not for this one.
 
-        held: the items and small keys the map now on screen was saved with.
+        held: the items and small keys the map now on screen was saved with. None for a new map's.
         """
         self.cheat_wanted = False
-        if self._held != held:
+        if held is None:
+            new = Progress()
+            held = new.items, new.small_keys
+        if (self.progress.items, self.progress.small_keys) != held:
             self._show_held(*held)
 
     def player_sprite_read(self, heads: list[bytes]) -> None:
@@ -965,7 +963,7 @@ class MainWindow(QMainWindow):
         """The picture to draw the player with, in the mail they wear. None for a cross."""
         if not self._player_heads:
             return None
-        items = self._held[0]
+        items = self.progress.items
         return self._player_heads[2 if "Red Mail" in items else 1 if "Blue Mail" in items else 0]
 
     def checks_read(self, memory: Mapping[str, bytes]) -> None:
@@ -977,7 +975,7 @@ class MainWindow(QMainWindow):
         collected = {name for name, check in checks.items() if any(word(table, room) & mask for table, room, mask in check["flags"])}
         # A pot emptied or an enemy's drop taken is collected like any check
         collected |= {drop.name for drops in DROPS.values() for drop in drops if word(drop.kind, drop.room) & drop.mask}
-        if collected != self.collected:
+        if collected != self.progress.collected:
             # This also puts back any check clicked on the map that the game does not agree with
             self._set_collected(collected)
         # What the game shows of the seed's settings takes the place of what the Seed panel had
@@ -986,7 +984,7 @@ class MainWindow(QMainWindow):
                 self.set_option(name, value)
         items = items_held(memory["items"]) | events_held(memory["room"])
         held = items, small_keys(memory["items"], memory["dungeon"][0])
-        if held != self._held:
+        if held != (self.progress.items, self.progress.small_keys):
             # This also puts back anything clicked in the items panel that the game does not agree with
             self.set_held(*held)
 
@@ -1006,7 +1004,7 @@ class MainWindow(QMainWindow):
             def is_check(drop: Drop) -> bool:
                 return self.settings[COUNTED[drop.kind]] in drop.modes
 
-        return [drop for drop in DROPS.get(tile, ()) if is_check(drop) and drop.name not in self.collected]
+        return [drop for drop in DROPS.get(tile, ()) if is_check(drop) and drop.name not in self.progress.collected]
 
     def drop_checks_read(self, tables: Mapping[str, bytes]) -> None:
         """The game's tables of which pots and which enemies the seed made checks of, as the auto-tracker read them
@@ -1023,11 +1021,11 @@ class MainWindow(QMainWindow):
 
     def set_collected(self, check: str, collected: bool) -> None:
         """A check was clicked on the map to collect it, or right clicked to take that back."""
-        if (check in self.collected) != collected:
-            self._set_collected(self.collected ^ {check})
+        if (check in self.progress.collected) != collected:
+            self._set_collected(self.progress.collected ^ {check})
 
     def _set_collected(self, collected: set[str]) -> None:
-        self.collected = collected
+        self.progress.collected = collected
         for page in self.pages.values():
             page.scene.update()
         self.map_changed()
@@ -1038,9 +1036,9 @@ class MainWindow(QMainWindow):
         self.map_changed()
 
     def _show_held(self, items: frozenset[str], small_keys: dict[str, int]) -> None:
-        self._held = items, small_keys
+        self.progress.items, self.progress.small_keys = items, dict(small_keys)
         for page in self.pages.values():
-            page.set_items(items, small_keys)
+            page.held_changed()
 
     def new_map(self) -> None:
         """File -> New: an empty map that belongs to no seed."""
@@ -1059,7 +1057,7 @@ class MainWindow(QMainWindow):
                 return
             # Chosen knowing that: the new map takes the game's seed without a second question
             self._adopt_seed = True
-        elif any(page.model.edited for page in self.pages.values()):
+        elif any(page.model.edited for page in self.pages.values()) or self.progress != Progress():
             # Not connected. A map with a seed stays in that seed's autosave; any other has nowhere to go
             kept = self.seed_hash is not None and self.autosave is not None and self.autosave_on
             if not kept:
