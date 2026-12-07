@@ -42,7 +42,10 @@ from gui.Doors.rules import (
     crystals,
     door_kind_rules,
     events,
+    boss_trap_doors,
+    kept_trap_doors,
     open_trap_doors,
+    original_trap_doors,
     passage_rules,
     seeded_rules,
 )
@@ -325,7 +328,13 @@ class GraphModel:
     def untouched(self) -> bool:
         """Whether nothing has been tracked or added since reset(). A reset map already has its drop entrances."""
         fresh = GraphModel(self.tab_world, self.settings)
-        return not self.door_links and self.special_doors == fresh.special_doors and set(self.tiles) == set(fresh.tiles)
+
+        def icons(model: GraphModel) -> dict[str, str]:
+            # Not the original game's trap doors. Those are marked by the seed's settings as they were when the map
+            # was made, which may not be as they are now
+            return {door: icon for door, icon in model.special_doors.items() if door not in original_trap_doors}
+
+        return not self.door_links and icons(self) == icons(fresh) and set(self.tiles) == set(fresh.tiles)
 
     def update(self) -> None:
         """Rebuild blocks and lay out new nodes. Call after any data change."""
@@ -409,7 +418,9 @@ class GraphModel:
         shown = {Node(*tile) for tile in self.tiles if self.rooms.part_count(tile) == 1}
         self._whole = set()
         if split:
-            used = set(self.special_doors)
+            # Not a trap door mark on one of the original game's trap doors: the seed's settings put those there
+            # (see _ensure_tile), and they do not say the player has been to the door
+            used = {door for door, icon in self.special_doors.items() if icon != "Trap Door" or door not in original_trap_doors}
             for link in self.door_links:
                 used.update((link.door, link.linked_door))
             used.update(entry.door for entry in self.lobby_doors)
@@ -578,6 +589,9 @@ class GraphModel:
         """
         used, bosses, bosses_revealed, enemies = self.used_entrances, self.bosses, self.bosses_revealed, self.enemies
         notes = {door: icon for door, icon in self.special_doors.items() if door not in self.lobby_door_names()}
+        # The doors of rooms on the map that would be marked as trap doors on coming onto it, and have no icon: the
+        # player took the mark off
+        not_trap_doors = {door for door in kept_trap_doors(self.settings) if DOORS[door].tile in self.tiles and door not in self.special_doors}
         self.reset()
         self.used_entrances, self.revealed = used, True
         for name, door in entrances.items():
@@ -594,6 +608,13 @@ class GraphModel:
         for region, room in rooms.DOORLESS_ROOMS.items():
             if region in reached:
                 self._ensure_tile(room.tile)
+        if marks is not None:
+            # A spoiler log names the trap doors the seed kept, but for the boss rooms' own, which it never names
+            listed = original_trap_doors - boss_trap_doors
+            not_trap_doors = (not_trap_doors - listed) | {door for door in listed if marks.get(door) != "Trap Door"}
+        for door in not_trap_doors:
+            if self.special_doors.get(door) == "Trap Door":
+                del self.special_doors[door]
         for state in self.tiles.values():
             state.has_been_lit = True
         self.bosses = {tile: boss for tile, boss in bosses.items() if tile in self.tiles}
@@ -761,7 +782,7 @@ class GraphModel:
         self._damping = {}
         for key, lit in data.get("tiles", {}).items():
             column, row = str(key).split("__")
-            self._ensure_tile((int(column), int(row)), has_been_lit=bool(lit))
+            self._ensure_tile((int(column), int(row)), has_been_lit=bool(lit), mark_trap_doors=False)
         self.visited, self.provisional, self.located, self._sighted = set(), {}, None, None
         for key in data.get("reached_parts") or []:
             node = Node(*(int(x) for x in str(key).split("__")))
@@ -853,10 +874,21 @@ class GraphModel:
 
     # ------------------------------------------------- data, blocks, layout, forces
 
-    def _ensure_tile(self, tile: Tile, has_been_lit: bool = False) -> None:
+    def _ensure_tile(self, tile: Tile, has_been_lit: bool = False, mark_trap_doors: bool = True) -> None:
+        """Put a supertile on the map, if it is not there.
+
+        mark_trap_doors: mark its doors that the seed's settings take as trap doors, where the door has no icon.
+            This is the only time they are marked: the settings changing later marks nothing and takes no mark
+            off, and nor does the player taking one off. Not for a supertile read from a file, whose marks are
+            in the file.
+        """
         if tile in self.tiles:
             return
         self.tiles[tile] = TileState(tile in dark_tiles, has_been_lit)
+        if mark_trap_doors:
+            for door in kept_trap_doors(self.settings):
+                if DOORS[door].tile == tile:
+                    self.special_doors.setdefault(door, "Trap Door")
 
     def decoupled(self) -> bool:
         return self.settings["decoupled_doors"]

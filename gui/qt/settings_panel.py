@@ -11,7 +11,7 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QPushButton, QSlider, QStyle, QVBoxLayout, QWidget
 
-from gui.Doors.seed_settings import ENEMY_DROPS, ITEM_FUNCTIONALITY, MODES, POTTERY
+from gui.Doors.seed_settings import ENEMY_DROPS, ITEM_FUNCTIONALITY, MODES, POTTERY, TRAP_DOOR_MODES
 from gui.qt.items_panel import CORNER, PANEL_COLOUR, TEXT_COLOUR
 
 FAINT_COLOUR = "#8c8c96"  # headings, and the tab of a closed panel
@@ -77,6 +77,8 @@ PANELS: dict[str, list[list[tuple[str, list[Row]]]]] = {
                     Option("item_functionality", "Item Functionality", choices=ITEM_FUNCTIONALITY),
                     Option("boss_shuffle", "Boss Shuffle", "Off: each boss room has its own boss"),
                     Option("decoupled_doors", "Decoupled Doors"),
+                    Option("trap_door_shuffle", "Trap Door Shuffle", "The seed puts trap doors on other doors than the original game's"),
+                    Option("trap_door_mode", "Trap Door Removal", choices=TRAP_DOOR_MODES),
                     Option("enemy_shuffle", "Enemy Shuffle", "Each kill room shows its enemies, to pick the kind of each"),
                     Option("pottery_mode", "Pottery", "Each room counts down its pots that are checks", choices=POTTERY),
                     Option("enemy_drop_mode", "Enemy Drops", "Each room counts down its enemies' drops that are checks", choices=ENEMY_DROPS),

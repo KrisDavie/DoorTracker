@@ -195,6 +195,23 @@ def test_a_door_marked_as_a_trap_door_is_no_way_out_unless_it_is_one_in_the_rand
     assert model.door_state("Eastern Lobby Bridge N") is DoorState.OPEN
 
 
+def test_a_room_comes_onto_the_map_with_the_trap_doors_the_seeds_settings_keep():
+    boss_room, other, never_removed = "TR Boss SW", "TR Dodgers SE", "Mire Warping Pool ES"
+
+    def trap_doors(**settings):
+        # Turtle Rock's boss room is on its map from the start
+        model = new_model("Turtle_Rock", **settings)
+        model.add_tile(DOORS[other].tile)
+        model.add_tile(DOORS[never_removed].tile)
+        return {door for door, icon in model.special_doors.items() if icon == "Trap Door"}
+
+    assert trap_doors() == {boss_room, other, never_removed}
+    assert trap_doors(trap_door_mode="boss") == {other, never_removed}
+    assert trap_doors(trap_door_mode="oneway") == {never_removed}
+    # Shuffled, the seed can have put a trap door on any door: only the boss rooms' own are known
+    assert trap_doors(trap_door_shuffle=True) == {boss_room}
+
+
 def test_a_door_marked_as_a_bomb_or_dash_door_takes_what_opens_one():
     door = "Eastern Cannonball N"
     model = new_model("Eastern_Palace")
@@ -259,9 +276,10 @@ def test_a_bomb_mark_on_a_controller_door_applies_to_its_dependent_passage_and_a
 
 def test_the_way_past_ganons_towers_middle_boss_takes_the_cape_when_it_is_trinexx():
     # The supertile's rooms are in a row, joined by doors inside it: GT Quad Pot SW leads to the boss, and past the
-    # boss is the room this door is in
+    # boss is the room this door is in. GT Quad Pot SW is a trap door in the original game, so in a seed that has
+    # taken those away
     past = "GT Beam Dash ES"
-    model = new_model("Ganons_Tower")
+    model = new_model("Ganons_Tower", trap_door_mode="oneway")
     model.add_tile(DOORS[past].tile, has_been_lit=True)
     model.add_lobby_door("GT Quad Pot Up Stairs", "Ganons_Tower")
     model.update()
