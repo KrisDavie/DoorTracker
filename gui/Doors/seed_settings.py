@@ -25,6 +25,12 @@ POTTERY = (
     ("lottery", "Lottery"),
 )
 ENEMY_DROPS = (("none", "None"), ("keys", "Keys"), ("underworld", "Underworld"))
+TRAP_DOOR_MODES = (
+    ("vanilla", "No Removal"),
+    ("optional", "Removed If Blocking Path"),
+    ("boss", "Also Remove Boss Traps"),
+    ("oneway", "Remove All Annoying Traps"),
+)
 # Setting -> its value in a seed made with the randomizer's own defaults. Named after the randomizer's settings
 DEFAULTS: dict[str, Any] = {
     "mode": "open",  # one of MODES
@@ -33,6 +39,8 @@ DEFAULTS: dict[str, Any] = {
     "boss_shuffle": False,
     "enemy_shuffle": False,
     "decoupled_doors": False,
+    "trap_door_shuffle": False,  # door_type_mode is "all" or "chaos"
+    "trap_door_mode": "optional",  # one of TRAP_DOOR_MODES
     "pottery_mode": "none",  # one of POTTERY
     "enemy_drop_mode": "none",  # one of ENEMY_DROPS
 }

@@ -116,6 +116,18 @@ def test_a_spoilers_map_is_shown_like_a_seeds_map_from_the_rom():
     assert "TR Hub NW" not in model.special_doors
 
 
+def test_a_spoiler_says_which_of_the_original_trap_doors_the_seed_kept():
+    seed, marks = read(["Doors:", "Door Types:", "TR Dodgers SE (Turtle Rock) Trap Door"])
+    model = new_model("Turtle_Rock")
+    # The log never names a boss room's trap door, so that one stays as the player has it: here, taken off
+    model.remove_annotation("TR Boss SW")
+    entrances = {name: door for name, door in seed.entrances.items() if name in dungeon_lobbies[model.tab_world]}
+    model.show_seed(seed.links(decoupled=False), entrances, marks)
+    assert {DOORS["TR Dodgers SE"].tile, DOORS["TR Pipe Ledge WS"].tile} <= set(model.tiles)
+    # TR Pipe Ledge WS is a trap door in the original game too, and the log does not name it
+    assert {door for door, icon in model.special_doors.items() if icon == "Trap Door"} == {"TR Dodgers SE"}
+
+
 def test_opening_a_spoiler_log_shows_its_map_and_a_file_that_is_neither_changes_nothing(window, tmp_path, monkeypatch):
     shown = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args[1]))

@@ -123,6 +123,9 @@ def contents(model):
 
 def test_a_save_loads_back_to_the_same_map():
     model = decorated_map()
+    # A trap door the player has taken the mark off: loading does not mark it again
+    assert model.special_doors["TR Boss SW"] == "Trap Door"
+    model.remove_annotation("TR Boss SW")
     saved = model.save()
     again = new_model()
     again.load(copy.deepcopy(saved))

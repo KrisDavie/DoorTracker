@@ -22,6 +22,8 @@ taken as no-glitches.
 
 import ast
 import types
+from collections.abc import Mapping
+from typing import Any
 
 from data.doors_data import regions_to_doors
 from gui.Doors.checks import checks
@@ -48,7 +50,7 @@ from gui.Doors.randomizer import doors_and_portals, dungeon_regions, syntax
 from ALttPDoorRandomizer import Doors, Rules  # noqa: E402
 from ALttPDoorRandomizer.BaseClasses import CollectionState  # noqa: E402
 from ALttPDoorRandomizer.Bosses import boss_table  # noqa: E402
-from ALttPDoorRandomizer.DoorShuffle import trap_door_exceptions  # noqa: E402
+from ALttPDoorRandomizer.DoorShuffle import exclude_boss_traps, trap_door_exceptions  # noqa: E402
 from ALttPDoorRandomizer.DungeonGenerator import special_big_key_doors  # noqa: E402
 from ALttPDoorRandomizer.Regions import location_events  # noqa: E402  location -> the event it gives
 
@@ -392,6 +394,21 @@ door_kind_rules = read_door_kinds()
 # A trap door is no way out, but for these, which are one with whatever their rules take: the ones the randomizer
 # keeps as a way out when a seed makes them trap doors, and the original game's trap doors that are a way out
 open_trap_doors = frozenset(trap_door_exceptions) | {door.name for door in doors_and_portals()[0] if door.trapFlag and not door.blocked}
+original_blocking_trap_doors = frozenset(door.name for door in doors_and_portals()[0] if door.trapFlag and door.blocked)
+# Removed only by trap_door_mode "boss" and "oneway"
+excluded_trap_doors = frozenset(door.name for door in doors_and_portals()[0] if door.name in original_blocking_trap_doors and not exclude_boss_traps(door))
+# shuffle_trap_doors in DoorShuffle.py
+ALWAYS_KEPT_TRAP_DOOR = "Mire Warping Pool ES"
+
+
+def kept_trap_doors(settings: Mapping[str, Any]) -> frozenset[str]:
+    """The original trap doors a seed with these settings keeps."""
+    if settings["trap_door_mode"] == "oneway":
+        return frozenset({ALWAYS_KEPT_TRAP_DOOR})
+    kept = excluded_trap_doors if settings["trap_door_shuffle"] else original_blocking_trap_doors
+    if settings["trap_door_mode"] == "boss":
+        kept -= excluded_trap_doors
+    return kept | {ALWAYS_KEPT_TRAP_DOOR}
 boss_rules = read_bosses()
 # The passages that take the big key of the dungeon they are in, in every seed: into Zelda's cell and into Blind's.
 # The randomizer gives them the rule with a seed's big key doors, which is why Rules.py does not set it

@@ -115,7 +115,7 @@ def test_only_a_standard_seed_has_zelda_to_deliver(window):
     assert model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
 
 
-def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them(window):
+def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them(window, monkeypatch):
     def seed():
         return {name: window.settings[name] for name in seed_settings.DEFAULTS}
 
@@ -136,6 +136,7 @@ def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them
     # The Seed panel shows what a map brought
     assert window.panels.controls["mode"].currentData() == "standard"
     # A new map keeps them
+    monkeypatch.setattr(window, "_ask", lambda *args, **more: DoorsTracker.NEW_MAP)
     window.new_map()
     assert window.tracker_data()["seed"] == mine
 

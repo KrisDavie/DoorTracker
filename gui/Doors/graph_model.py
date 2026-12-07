@@ -42,7 +42,10 @@ from gui.Doors.rules import (
     crystals,
     door_kind_rules,
     events,
+    excluded_trap_doors,
+    kept_trap_doors,
     open_trap_doors,
+    original_blocking_trap_doors,
     passage_rules,
     seeded_rules,
 )
@@ -278,6 +281,7 @@ class GraphModel:
         self.special_doors: dict[str, str] = {}  # door -> icon
         self.bosses: dict[Tile, str] = {}  # boss room -> its boss, as the player picked it or as the seed has it
         self.bosses_revealed: set[Tile] = set()  # the boss rooms that have had the seed's own boss: see reveal_bosses
+        self.edited = False
         # (kill room, enemy's number) -> the kind the player picked for it: one of kill_rooms.PICKS, or NA
         self.enemies: dict[tuple[str, int], str] = {}
         self.revealed = False  # the map is the seed's own, put here by show_seed
@@ -322,11 +326,6 @@ class GraphModel:
 
     # ------------------------------------------------------------------ changes
 
-    def untouched(self) -> bool:
-        """Whether nothing has been tracked or added since reset(). A reset map already has its drop entrances."""
-        fresh = GraphModel(self.tab_world, self.settings)
-        return not self.door_links and self.special_doors == fresh.special_doors and set(self.tiles) == set(fresh.tiles)
-
     def update(self) -> None:
         """Rebuild blocks and lay out new nodes. Call after any data change."""
         self._sync_model()
@@ -367,10 +366,12 @@ class GraphModel:
 
     def add_link(self, door: str, linked_door: str) -> None:
         self.door_links.append(Link(door, linked_door))
+        self.edited = True
         self.update()
 
     def remove_link(self, link: Link) -> None:
         self.door_links.remove(link)
+        self.edited = True
         self.update()
 
     def toggle_join(self, link: Link) -> str | None:
@@ -409,7 +410,8 @@ class GraphModel:
         shown = {Node(*tile) for tile in self.tiles if self.rooms.part_count(tile) == 1}
         self._whole = set()
         if split:
-            used = set(self.special_doors)
+            # Skip trap door marks on the original trap doors
+            used = {door for door, icon in self.special_doors.items() if icon != "Trap Door" or door not in original_blocking_trap_doors}
             for link in self.door_links:
                 used.update((link.door, link.linked_door))
             used.update(entry.door for entry in self.lobby_doors)
@@ -490,6 +492,7 @@ class GraphModel:
             self.used_entrances.add(door)
         else:
             self.used_entrances.discard(door)
+        self.edited = True
         self.update()
 
     def dropped_in(self, tile: Tile, x: float, y: float) -> None:
@@ -500,6 +503,7 @@ class GraphModel:
 
     def _use_entrance(self, door: str) -> None:
         self.used_entrances.add(door)
+        self.edited = True
         self._find_reach()
 
     def locate(self, tile: Tile, x: float, y: float) -> Node | None:
@@ -557,6 +561,7 @@ class GraphModel:
         if state.has_been_lit:
             return False
         state.has_been_lit = True
+        self.edited = True
         # The parts take the place of the single card the supertile was while unlit
         card = Node(*tile)
         for part in range(1, self.rooms.part_count(tile)):
@@ -578,6 +583,8 @@ class GraphModel:
         """
         used, bosses, bosses_revealed, enemies = self.used_entrances, self.bosses, self.bosses_revealed, self.enemies
         notes = {door: icon for door, icon in self.special_doors.items() if door not in self.lobby_door_names()}
+        # Trap door marks the player removed
+        not_trap_doors = {door for door in kept_trap_doors(self.settings) if DOORS[door].tile in self.tiles and door not in self.special_doors}
         self.reset()
         self.used_entrances, self.revealed = used, True
         for name, door in entrances.items():
@@ -594,11 +601,19 @@ class GraphModel:
         for region, room in rooms.DOORLESS_ROOMS.items():
             if region in reached:
                 self._ensure_tile(room.tile)
+        if marks is not None:
+            # A spoiler log lists each of these that the seed kept
+            always_listed = original_blocking_trap_doors - excluded_trap_doors
+            not_trap_doors = (not_trap_doors - always_listed) | {door for door in always_listed if marks.get(door) != "Trap Door"}
+        for door in not_trap_doors:
+            if self.special_doors.get(door) == "Trap Door":
+                del self.special_doors[door]
         for state in self.tiles.values():
             state.has_been_lit = True
         self.bosses = {tile: boss for tile, boss in bosses.items() if tile in self.tiles}
         self.bosses_revealed = bosses_revealed & set(self.tiles)
         self.enemies = {(room, number): kind for (room, number), kind in enemies.items() if KILL_ROOMS[room].tile in self.tiles}
+        self.edited = True
         self.relayout()
         self._find_reach()
 
@@ -614,6 +629,7 @@ class GraphModel:
         rooms = {tile for tile in self.tiles if tile in BOSS_ROOMS}
         self.bosses |= {tile: bosses[tile] for tile in rooms if tile in bosses}
         self.bosses_revealed |= rooms
+        self.edited = True
         self._find_reach()
 
     def add_tile(
@@ -631,6 +647,7 @@ class GraphModel:
             self.provisional[tile] = self.player_node(tile, *player)
         if at is not None:
             self.pos[Node(*tile)] = [at[0], at[1]]
+        self.edited = True
         self.update()
         return True
 
@@ -658,6 +675,7 @@ class GraphModel:
             self.located = None
         if self.player and self.player.node.tile == tile:
             self.player = None
+        self.edited = True
         self.update()
         return True
 
@@ -671,6 +689,7 @@ class GraphModel:
                 self.special_doors[door] = "Drop"
         else:
             self.special_doors[door] = icon
+        self.edited = True
         self.update()
 
     def remove_annotation(self, door: str) -> None:
@@ -678,6 +697,7 @@ class GraphModel:
             return
         self.lobby_doors = [x for x in self.lobby_doors if x.door != door]
         self.special_doors.pop(door, None)
+        self.edited = True
         self.update()
 
     # ------------------------------------------------------- auto tracking entry
@@ -724,6 +744,7 @@ class GraphModel:
         if lobby is None:
             return False
         self.add_lobby_door(door, lobby)
+        self.edited = True
         self.update()
         return True
 
@@ -731,6 +752,7 @@ class GraphModel:
 
     def load(self, data: dict[str, Any]) -> bool:
         """Load one tab's section of a tracker file. Returns True if it had saved positions."""
+        self.edited = True
         # Older files say "stack" and "stacked_links" for "join" and "joined_links"
         self.door_links = []
         for x in data.get("door_links", []):
@@ -761,7 +783,7 @@ class GraphModel:
         self._damping = {}
         for key, lit in data.get("tiles", {}).items():
             column, row = str(key).split("__")
-            self._ensure_tile((int(column), int(row)), has_been_lit=bool(lit))
+            self._ensure_tile((int(column), int(row)), has_been_lit=bool(lit), mark_trap_doors=False)
         self.visited, self.provisional, self.located, self._sighted = set(), {}, None, None
         for key in data.get("reached_parts") or []:
             node = Node(*(int(x) for x in str(key).split("__")))
@@ -853,10 +875,19 @@ class GraphModel:
 
     # ------------------------------------------------- data, blocks, layout, forces
 
-    def _ensure_tile(self, tile: Tile, has_been_lit: bool = False) -> None:
+    def _ensure_tile(self, tile: Tile, has_been_lit: bool = False, mark_trap_doors: bool = True) -> None:
+        """Put a supertile on the map, if it is not there.
+
+        mark_trap_doors: mark this tile's doors in kept_trap_doors(settings) that have no icon. False when loading
+            a file.
+        """
         if tile in self.tiles:
             return
         self.tiles[tile] = TileState(tile in dark_tiles, has_been_lit)
+        if mark_trap_doors:
+            for door in kept_trap_doors(self.settings):
+                if DOORS[door].tile == tile:
+                    self.special_doors.setdefault(door, "Trap Door")
 
     def decoupled(self) -> bool:
         return self.settings["decoupled_doors"]
@@ -1765,6 +1796,7 @@ class GraphModel:
             self.bosses.pop(tile, None)
         else:
             self.bosses[tile] = boss
+        self.edited = True
         self._find_reach()
 
     def enemy_kinds(self, room: str) -> list[str | None]:
@@ -1872,6 +1904,7 @@ class GraphModel:
             self.enemies.pop((room, number), None)
         else:
             self.enemies[(room, number)] = kind
+        self.edited = True
         self._find_reach()
 
     def drops_on(self, node: Node, drops: Sequence[Drop]) -> list[Drop]:
