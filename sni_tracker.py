@@ -60,6 +60,10 @@ READINGS_PER_CHECK_READ = 10
 FILE_MODES = set(range(0x06, 0x1C)) - {0x0C, 0x0D, 0x14}
 # The player walking about: in a dungeon or on the overworld, or either being loaded
 WALKING_MODES = range(0x06, 0x0B)
+# The modes the game goes into when the fight in a boss's room is won. Each ends with the player outside, having
+# passed no door: the two for a boss's prize (0x13 from the Eastern, Desert and Hera boss rooms, 0x16 from the
+# others), the warp after Agahnim's first fight (0x15) and Ganon leaving after his second (0x18)
+BOSS_EXIT_MODES = {0x13, 0x15, 0x16, 0x18}
 # The dungeon mode's submodules for the stairs inside a room, up and down, as read. The game counts through them
 # as it does through a door, but no door is passed
 IN_ROOM_STAIRS = {"08", "10"}
@@ -198,6 +202,8 @@ class Stay:
     tab_changed: bool = False  # its tab has been brought to the front
     cycle_skipped: bool = False
     was_mirroring: bool = False
+    # One of BOSS_EXIT_MODES was read. Nothing more is followed until the player is outside, and the door they
+    # stood nearest is not made an entrance
     boss_just_killed: bool = False
     # True if the player may have been in the dungeon before this Stay was made: the door they came in by is then
     # unknown, so the first room read adds no entrance
@@ -363,7 +369,7 @@ async def _sni_session(ui: TrackerUI, args: argparse.Namespace, channel, forced_
                     continue
 
             if mode not in WALKING_MODES:
-                if mode == 0x16:
+                if mode in BOSS_EXIT_MODES:
                     stay.boss_just_killed = True
                     await asyncio.sleep(0.1)
                     continue

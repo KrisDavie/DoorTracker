@@ -532,6 +532,23 @@ def test_leaving_a_dungeon_makes_the_door_left_by_an_entrance(window, app, monke
     assert doors["So"]["name"] in seen["end"]["entrances"]
 
 
+def test_winning_a_boss_fight_adds_no_entrance(window, app, monkeypatch):
+    # When the fight in a boss's room is won the game puts the player outside. They passed no door, so the door they
+    # stood nearest is not an entrance
+    tile, doors = supertile_with_doors_facing("So")
+    at_door = reading(tile, doors["So"]["x"], doors["So"]["y"])
+    in_room = [(None, at_door)] * 3
+    fight_won = [(None, at_door | {"gamemode": "13"})] * 2
+    outside = [(None, at_door | {"gamemode": "09", "indoors": "00"})] * 2
+
+    # Tracking starts with the player in the room, so the door is not already known as the way in
+    seen = play(window, app, monkeypatch, in_room + fight_won + outside, outside_first=False)
+    assert seen["end"]["entrances"] == []
+    # The same readings without the fight won are the player walking out by the door
+    seen = play(window, app, monkeypatch, in_room + outside, outside_first=False)
+    assert seen["end"]["entrances"] == [doors["So"]["name"]]
+
+
 def test_the_cheat_reads_the_seeds_map_out_of_the_rom(window, app, monkeypatch):
     tile, door = door_facing("No")
     here = (tile, door["x"], door["y"])

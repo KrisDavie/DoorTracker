@@ -712,8 +712,6 @@ class GraphModel:
         if (
             door is None
             or door in self.lobby_door_names()
-            or "Boss" in door
-            or door in ["Tower Agahnim 1 SW", "GT Agahnim 2 SW"]
             or door in INTERIOR_DOORS
             or door_direction(door) in ["No", "We", "Ea", "Up", "Dn"]
         ):
