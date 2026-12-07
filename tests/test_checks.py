@@ -208,8 +208,8 @@ def test_a_room_comes_onto_the_map_with_the_trap_doors_the_seeds_settings_keep()
     assert trap_doors() == {boss_room, other, never_removed}
     assert trap_doors(trap_door_mode="boss") == {other, never_removed}
     assert trap_doors(trap_door_mode="oneway") == {never_removed}
-    # Shuffled, the seed can have put a trap door on any door: only the boss rooms' own are known
-    assert trap_doors(trap_door_shuffle=True) == {boss_room}
+    # With shuffle on, the seed chooses where the other trap doors go
+    assert trap_doors(trap_door_shuffle=True) == {boss_room, never_removed}
 
 
 def test_a_door_marked_as_a_bomb_or_dash_door_takes_what_opens_one():

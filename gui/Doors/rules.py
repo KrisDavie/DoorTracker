@@ -394,28 +394,21 @@ door_kind_rules = read_door_kinds()
 # A trap door is no way out, but for these, which are one with whatever their rules take: the ones the randomizer
 # keeps as a way out when a seed makes them trap doors, and the original game's trap doors that are a way out
 open_trap_doors = frozenset(trap_door_exceptions) | {door.name for door in doors_and_portals()[0] if door.trapFlag and not door.blocked}
-# The original game's trap doors that are no way out. A seed that does not shuffle trap doors has no others, and can
-# have taken some of these away (trap_door_mode)
-original_trap_doors = frozenset(door.name for door in doors_and_portals()[0] if door.trapFlag and door.blocked)
-# Those of them the randomizer leaves out of the rest's shuffling and removal (exclude_boss_traps): the boss rooms'
-# own and the one by Mothula. A seed keeps them all unless trap_door_mode says to remove the boss rooms' too
-boss_trap_doors = frozenset(door.name for door in doors_and_portals()[0] if door.name in original_trap_doors and not exclude_boss_traps(door))
-# The one trap door no seed takes away (shuffle_trap_doors in the randomizer's DoorShuffle.py)
-KEPT_TRAP_DOOR = "Mire Warping Pool ES"
+original_blocking_trap_doors = frozenset(door.name for door in doors_and_portals()[0] if door.trapFlag and door.blocked)
+# Removed only by trap_door_mode "boss" and "oneway"
+excluded_trap_doors = frozenset(door.name for door in doors_and_portals()[0] if door.name in original_blocking_trap_doors and not exclude_boss_traps(door))
+# shuffle_trap_doors in DoorShuffle.py
+ALWAYS_KEPT_TRAP_DOOR = "Mire Warping Pool ES"
 
 
 def kept_trap_doors(seed: Mapping[str, Any]) -> frozenset[str]:
-    """The original game's trap doors that a seed with these settings (gui/Doors/seed_settings.py) is taken to have
-    kept.
-
-    The settings do not tell all of it. A seed that shuffles trap doors can keep any of the others than the boss
-    rooms', and none of those are taken as kept. One that does not shuffle them removes the ones that would block
-    a path, unless trap_door_mode is vanilla, and all of those are taken as kept.
-    """
+    """The trap doors _ensure_tile marks for a seed with these settings."""
     if seed["trap_door_mode"] == "oneway":
-        return frozenset({KEPT_TRAP_DOOR})
-    kept = boss_trap_doors if seed["trap_door_shuffle"] else original_trap_doors
-    return kept - boss_trap_doors if seed["trap_door_mode"] == "boss" else kept
+        return frozenset({ALWAYS_KEPT_TRAP_DOOR})
+    kept = excluded_trap_doors if seed["trap_door_shuffle"] else original_blocking_trap_doors
+    if seed["trap_door_mode"] == "boss":
+        kept -= excluded_trap_doors
+    return kept | {ALWAYS_KEPT_TRAP_DOOR}
 boss_rules = read_bosses()
 # The passages that take the big key of the dungeon they are in, in every seed: into Zelda's cell and into Blind's.
 # The randomizer gives them the rule with a seed's big key doors, which is why Rules.py does not set it

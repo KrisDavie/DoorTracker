@@ -39,8 +39,7 @@ DEFAULTS: dict[str, Any] = {
     "boss_shuffle": False,
     "enemy_shuffle": False,
     "decoupled_doors": False,
-    # Whether door_type_mode is one that puts trap doors on other doors than the original game's: all or chaos
-    "trap_door_shuffle": False,
+    "trap_door_shuffle": False,  # door_type_mode is "all" or "chaos"
     "trap_door_mode": "optional",  # one of TRAP_DOOR_MODES
     "pottery_mode": "none",  # one of POTTERY
     "enemy_drop_mode": "none",  # one of ENEMY_DROPS
