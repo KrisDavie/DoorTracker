@@ -34,10 +34,8 @@ from PySide6.QtWidgets import (
     QGraphicsPolygonItem,
     QGraphicsScene,
     QGraphicsView,
-    QHBoxLayout,
     QMenu,
     QMessageBox,
-    QPushButton,
     QToolTip,
     QVBoxLayout,
     QWidget,
@@ -51,6 +49,7 @@ from gui.Doors import bosses, kill_rooms
 from gui.Doors.checks import Drop
 from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, LOBBY_REACH, THUMB, Edge, EnemySpot, GraphModel, TileState
 from gui.Doors.layout import LINK_GAP
+from gui.Doors.logic import ZELDA_DELIVERED
 from gui.Doors.rooms import (
     DOORS,
     DUNGEON_BACKGROUNDS,
@@ -94,7 +93,7 @@ MIN_ZOOM, MAX_ZOOM = 0.1, 8.0
 MODEL_OPTIONS = {
     "show_all_doors": "show_all_doors",
     "auto_join": "auto_join",
-    "circle_repulsion": "circle_repulsion",
+    "repulsion": "repulsion",
     "spacing": "spacing",
     "dead_end_pull": "leaf_pull",
 }
@@ -1052,24 +1051,14 @@ class GraphPage(QWidget):
         self.view = GraphView(self, use_gl=use_gl)
 
         self.status = top.status
-        # These act on this tab only, so they are not on the window's toolbar: they float over a corner of the map
-        panel = QWidget(self.view)
-        panel.setAutoFillBackground(True)
-        buttons = QHBoxLayout(panel)
-        buttons.setContentsMargins(3, 3, 3, 3)
-        buttons.setSpacing(3)
-        fit = QPushButton("Fit")
-        fit.clicked.connect(self.fit_view)
-        relayout = QPushButton("Re-layout")
-        relayout.clicked.connect(self.relayout)
-        buttons.addWidget(fit)
-        buttons.addWidget(relayout)
-        panel.adjustSize()
-        # The items held, over the opposite corner; see set_items. Its tab opens and closes it in every tab
+        # The items held, over the bottom right corner of the map; see set_items. Its tab opens and closes it in
+        # every tab
         self.items_panel = ItemsPanel(self.view, self._items_tab_clicked, top.set_held)
         self.items_panel.set_open(top.settings["show_items"])
+        # Only a standard seed has Zelda to deliver
+        self.items_panel.show_slot(ZELDA_DELIVERED, top.settings["mode"] == "standard")
         self._place_items_panel()
-        # View -> Show FPS. The readout is on the window's toolbar: a widget over the map makes the map
+        # The View panel's FPS box. The readout is in the row above the tabs: a widget over the map makes the map
         # redraw whenever it changes, which would add to the count
         self._frames: deque[float] = deque()  # when each frame of the last second was drawn
         self._draw_ms = 0.0  # how long the last frame took to draw
@@ -1119,6 +1108,9 @@ class GraphPage(QWidget):
         elif name == "show_items":
             self.items_panel.set_open(value)
             self._place_items_panel()
+        elif name == "mode":
+            self.items_panel.show_slot(ZELDA_DELIVERED, value == "standard")
+            self.redraw_canvas()
         elif name == "show_repulsion":
             if self._reach is not None:
                 self._reach.setVisible(value)
@@ -1129,7 +1121,7 @@ class GraphPage(QWidget):
                 self.timer.start()
             else:
                 self.timer.stop()
-        elif name in ("spacing", "dead_end_pull", "circle_repulsion"):
+        elif name in ("spacing", "dead_end_pull", "repulsion"):
             if self.isVisible():
                 self._forces_changed()
             else:
@@ -1587,7 +1579,7 @@ class GraphPage(QWidget):
             if hit.check is not None:
                 text = hit.check + ("   (collected)" if hit.check in self.top.collected else "")
             elif hit.boss is not None:
-                text = f"Boss: {model.bosses.get(hit.boss, '?   (click to pick)')}"
+                text = f"Boss: {model.boss_of(hit.boss) or '?'}"
             elif hit.enemy is not None:
                 (kind,) = [enemy.kind for enemy in self._doors[node].enemies if (enemy.room, enemy.number) == hit.enemy]
                 text = f"{hit.enemy[0]}: {kind or '?'}"

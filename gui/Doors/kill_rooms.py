@@ -125,17 +125,26 @@ for _name, _room in KILL_ROOMS.items():
     ROOMS_BY_TILE.setdefault(_room.tile, []).append(_name)
 KILL_CHECKS = {check: name for name, room in KILL_ROOMS.items() for check in room.checks}  # check -> its kill room
 
-# As much of a seed as the randomizer's kill rule asks of one. Not swordless, the bow takes no arrows bought, and
-# bombs take room for them: a seed without a bomb bag starts with that
-_WORLD = SimpleNamespace(
-    damage_table={1: DamageTable()},
-    data_tables={1: SimpleNamespace(enemy_stats=_STATS)},
-    swords={1: "random"},
-    bow_mode={1: "progressive"},
-    bombbag={1: True},
-    difficulty_adjustments={1: "normal"},
-    shops={1: []},
-)
+
+@cache
+def _world(swordless: bool) -> SimpleNamespace:
+    """The seed, as the randomizer's kill rule asks about one.
+
+    swordless: the seed's setting (gui/Doors/seed_settings.py).
+    What the tracker has no setting for is as the randomizer's defaults have it: the bow takes no arrows bought,
+    and enemies have the original game's health. Bombs take room for them, which a seed without a bomb bag
+    starts with. The kill rule only passes difficulty_adjustments on to its rule for magic, and that goes by the
+    seed's Item Functionality when it is asked (see _rule).
+    """
+    return SimpleNamespace(
+        damage_table={1: DamageTable()},
+        data_tables={1: SimpleNamespace(enemy_stats=_STATS)},
+        swords={1: "swordless" if swordless else "random"},
+        bow_mode={1: "progressive"},
+        bombbag={1: True},
+        difficulty_adjustments={1: "normal"},
+        shops={1: []},
+    )
 
 
 class _Region:
@@ -167,7 +176,8 @@ def _rule(rule) -> Rule:
         return item if item in READABLE else True
     # More magic than one bar holds: the only other kind of rule the randomizer's kill rules are made of
     assert kind == RuleType.ExtendMagic, kind
-    return enough_magic(rule.principal)
+    # What a bottle is good for goes by the seed's Item Functionality when the rule is asked, not by the world's
+    return enough_magic(rule.principal, rule.flag)
 
 
 class _Choices:
@@ -185,10 +195,11 @@ class _Choices:
 
 
 @cache
-def clearing(name: str, kinds: tuple[str, ...]) -> Rule:
+def clearing(name: str, kinds: tuple[str, ...], swordless: bool) -> Rule:
     """What killing a kill room's enemies takes.
 
     kinds: the kind of each of the room's enemies, in their order, or NA.
+    swordless: whether the seed is: its enemies are not killed with a medallion.
     Where the randomizer finds several ways as good as each other it picks one at random, which a seed does not
     record: any of them is taken as enough.
     """
@@ -202,6 +213,7 @@ def clearing(name: str, kinds: tuple[str, ...]) -> Rule:
             pairs.append((sprite, _REGION))
     if not pairs:
         return True
+    world = _world(swordless)
     found = []
     paths: list[tuple[int, ...]] = [()]
     # The randomizer's module makes its choices by its own random numbers: ours stand in for them for as long as
@@ -212,7 +224,7 @@ def clearing(name: str, kinds: tuple[str, ...]) -> Rule:
             path = paths.pop()
             choices = _Choices(path)
             setattr(EnemyLogic, "random", choices)
-            found.append(_rule(EnemyLogic.defeat_rule_multiple(_WORLD, 1, pairs)))
+            found.append(_rule(EnemyLogic.defeat_rule_multiple(world, 1, pairs)))
             # Every other choice it could have made after the ones it was told to
             for at in range(len(path), len(choices.sizes)):
                 paths += [(*path, *[0] * (at - len(path)), other) for other in range(1, choices.sizes[at])]

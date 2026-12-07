@@ -9,7 +9,7 @@ from PySide6.QtCore import QPointF
 import DoorsTracker
 import sni_tracker
 from data.doors_data import dark_tiles, default_one_way_connections, door_coordinates, doors_data
-from gui.Doors import link_sprite
+from gui.Doors import link_sprite, seed_map
 from gui.Doors.checks import DROPS
 from gui.Doors.graph_model import THUMB
 from gui.Doors.logic import BITS, COMPASSES, ITEMS_AT, MAPS, STARTING_ITEMS
@@ -74,25 +74,32 @@ class PlaybackOver(grpc.aio.AioRpcError):
         pass
 
 
-def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, swamp_patch=0):
+def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, drop_checks=(), outside_first=True):
     """Feed the readings to the real loop. Returns the map's state as it was before each labelled reading, and at the end.
 
+    outside_first: before the steps, the tracker reads the player outside a dungeon, so that the first room it reads
+        counts as walked into. Without it the session starts with the player inside.
     collected: (table, room, mask) flags the game has set, for the tracker's reads of what has been collected.
+    drop_checks: (table, room, mask) for the pots and enemies the ROM says the seed made checks of.
     equipment: {address in save data: byte} for the items held.
     rom: what the ROM holds of the seed's map, as support.a_rom gives it.
     sprite: what the ROM holds of the player's sprite, by name in link_sprite.READS. All zeros for what is not given.
-    swamp_patch: the ROM's byte for whether the dam or the way in to the swamp's palace is moved.
     during_check_read: called while the tracker waits for its read of what has been collected.
     """
     model = window.pages[TAB].model
     seen = {}
+    if outside_first:
+        steps = [(None, steps[0][1] | {"indoors": "00"}), *steps]
     tables = {name: bytearray(size) for name, (_, size) in sni_tracker.check_addresses.items()}
     for table, room, mask in collected:
         word = int.from_bytes(tables[table][room * 2 : room * 2 + 2], "little") | mask
         tables[table][room * 2 : room * 2 + 2] = word.to_bytes(2, "little")
     for address, value in (equipment or {}).items():
         tables["items"][address - ITEMS_AT] = value
-    tables["swamp_patch"][0] = swamp_patch
+    in_rom = {name: bytearray(size) for name, (_, size) in seed_map.DROP_CHECK_READS.items()}
+    for table, room, mask in drop_checks:
+        word = int.from_bytes(in_rom[table][room * 2 : room * 2 + 2], "little") | mask
+        in_rom[table][room * 2 : room * 2 + 2] = word.to_bytes(2, "little")
 
     def state():
         return {
@@ -125,6 +132,9 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
             for name, (address, size) in link_sprite.READS.items():
                 if request.requests[0].requestAddress == address:
                     return Reply(responses=[Reply(data=(sprite or {}).get(name, bytes(size)))])
+            for name, (address, size) in seed_map.DROP_CHECK_READS.items():
+                if address <= request.requests[0].requestAddress < address + size:
+                    return Reply(responses=[Reply(data=bytes(in_rom[name][piece.requestAddress - address :][: piece.size])) for piece in request.requests])
             if rom is not None:
                 for name, (address, size) in rom_reads(rom).items():
                     if address <= request.requests[0].requestAddress < address + size:
@@ -135,7 +145,8 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
                 seen["end"] = state()
                 raise PlaybackOver()
             label, values = steps[self.served]
-            seen[label] = state()
+            if label is not None:
+                seen[label] = state()
             self.served += 1
             return Reply(responses=[Reply(data=bytes.fromhex(values[name])) for name in sni_tracker.mem_addresses])
 
@@ -144,7 +155,7 @@ def play(window, app, monkeypatch, steps, collected=(), equipment=None, rom=None
 
     async def session():
         try:
-            await sni_tracker._sni_session(window, argparse.Namespace(debug=False), None, False, None, {"in_dungeon": False})
+            await sni_tracker._sni_session(window, argparse.Namespace(debug=False), None, False, None)
         except PlaybackOver:
             pass
 
@@ -215,10 +226,91 @@ def test_the_stairs_inside_a_room_are_not_a_door_passed(window, app, monkeypatch
     assert model.player.node == model.real_rooms.node("Eastern Cannonball N")
 
 
+def test_no_entrance_is_added_when_tracking_starts_with_the_player_in_a_dungeon(window, app, monkeypatch):
+    tile, doors = supertile_with_doors_facing("So")
+    here = reading(tile, doors["So"]["x"], doors["So"]["y"])
+    # Read outside first, then at the door: the door is added as an entrance
+    seen = play(window, app, monkeypatch, [("one", here), ("two", here)])
+    assert seen["end"]["entrances"] == [doors["So"]["name"]]
+    window._clear_map()
+    # The session's first reading is at the door: the door the player came in by is unknown
+    seen = play(window, app, monkeypatch, [("one", here), ("two", here)], outside_first=False)
+    assert seen["end"]["entrances"] == [] and seen["end"]["player"] == tile
+
+
+def test_a_failed_try_is_a_lost_connection_until_sni_answers(window, app, monkeypatch):
+    lost = []  # whether the connection was lost, at the start of each try
+
+    class Channel:
+        async def close(self):
+            pass
+
+    async def session(ui, *rest):
+        lost.append(ui.lost)
+        if len(lost) == 1:
+            raise OSError("no SNI")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sni_tracker.grpc.aio, "insecure_channel", lambda address: Channel())
+        patched.setattr(sni_tracker, "_sni_session", session)
+        patched.setattr(sni_tracker, "RETRY_SECONDS", 0)
+        asyncio.run(sni_tracker.sni_probe(window, argparse.Namespace(port=0, debug=False)))
+    assert lost == [False, True] and window.lost
+
+    # A session's first answer from SNI ends it
+    tile, door = door_facing("No")
+    play(window, app, monkeypatch, [("reading", reading(tile, door["x"], door["y"]))])
+    assert not window.lost
+
+
+def test_the_window_is_told_when_the_device_it_listed_has_gone(window, monkeypatch):
+    window.set_devices(["fake://snes"], "fake://snes")
+    asked = []
+
+    class Devices:
+        def __init__(self, channel):
+            pass
+
+        async def ListDevices(self, request):
+            asked.append(request)
+            if len(asked) > 1:
+                raise PlaybackOver()
+            return Reply(devices=[])
+
+    async def at_once(seconds):
+        pass
+
+    async def session():
+        try:
+            await sni_tracker._sni_session(window, argparse.Namespace(debug=False), None, False, None)
+        except PlaybackOver:
+            pass
+
+    with monkeypatch.context() as patched:
+        patched.setattr(sni_tracker.sni, "DevicesStub", Devices)
+        patched.setattr(sni_tracker.asyncio, "sleep", at_once)
+        asyncio.run(session())
+    assert window.device_list.count() == 0
+
+
+def test_the_devices_are_listed_again_when_the_window_wants_them(window, app, monkeypatch):
+    told = []
+    monkeypatch.setattr(window, "set_devices", lambda uris, current: told.append((uris, current)))
+    tile, door = door_facing("No")
+
+    def want():
+        window.devices_wanted = True
+
+    play(window, app, monkeypatch, [(f"reading {k}", reading(tile, door["x"], door["y"])) for k in range(3)], during_check_read=want)
+    # Once when the session began, and once more for the asking
+    assert told == [(["fake://snes"], "fake://snes")] * 2 and not window.devices_wanted
+
+
 def test_the_tracker_stops_when_the_window_says_to_disconnect(window, app, monkeypatch):
     monkeypatch.setattr(window, "seed_seen", lambda seed_hash: False)
     tile, door = door_facing("No")
-    seen = play(window, app, monkeypatch, [(f"reading {k}", reading(tile, door["x"], door["y"])) for k in range(3)])
+    steps = [(f"reading {k}", reading(tile, door["x"], door["y"])) for k in range(3)]
+    seen = play(window, app, monkeypatch, steps, outside_first=False)
 
     # It stopped at the first reading, before putting the player on the map
     assert list(seen) == ["reading 0"]
@@ -254,15 +346,16 @@ def test_the_items_the_game_holds_reach_every_tab(window, app, monkeypatch):
     in_game = reading(tile, door["x"], door["y"])
     assert window.pages[TAB].model.items == STARTING_ITEMS
 
-    # The hammer, and the mitts, which also lift what the glove lifts. The ROM says the dam and the way in to the
-    # swamp's palace are not moved
+    # The hammer, and the mitts, which also lift what the glove lifts
     play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2})
     for page in window.pages.values():
-        assert page.model.items == {"Hammer", "Power Glove", "Titans Mitts", "swamp in place"}
-    # and then that one of them is
-    play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2}, swamp_patch=1)
-    for page in window.pages.values():
         assert page.model.items == {"Hammer", "Power Glove", "Titans Mitts"}
+    # What the game shows of the seed's settings is not held: it sets them. Zelda still to deliver is a standard
+    # seed
+    assert (window.settings["mode"], window.settings["swordless"]) == ("standard", False)
+    # and a sword byte of no swords a swordless one
+    play(window, app, monkeypatch, [("one", in_game), ("two", in_game)], equipment={0x34B: 1, 0x354: 2, 0x359: 0xFF})
+    assert window.settings["swordless"]
 
 
 def test_the_floodgate_is_open_while_the_game_has_water_in_the_swamps_first_room(window, app, monkeypatch):
@@ -475,16 +568,44 @@ def test_a_rooms_pots_are_counted_down_as_they_are_emptied(window, app, monkeypa
     tile, door = door_facing("No")
     here = (tile, door["x"], door["y"])
     room = (12, 8)
-    pots = [drop for drop in DROPS[room] if drop.kind == "pot"]
-    window.set_option("pottery", True)
+    # Not its pot over a switch, which no value of Pottery makes a check
+    pots = [drop for drop in DROPS[room] if drop.kind == "pot" and drop.modes]
+    # With no game read, the pots that are checks go by the Seed panel's Pottery. The enemies are not counted: that
+    # takes Enemy Drops
+    assert window.drops_left(room) == []
+    window.set_option("pottery_mode", "dungeon")
     assert window.drops_left(room) == pots
-    play(window, app, monkeypatch, [("in a room", reading(*here)), ("still there", reading(*here))], collected=[("pot", pots[0].room, pots[0].mask)])
-    # The room's enemies are not counted: that takes the other box
-    assert window.drops_left(room) == pots[1:]
+    # The game's own table says which pots the seed made checks of: here two of the room's, as Reduced can
+    chosen = [pots[0], pots[2]]
+    play(
+        window,
+        app,
+        monkeypatch,
+        [("in a room", reading(*here)), ("still there", reading(*here))],
+        collected=[("pot", pots[0].room, pots[0].mask)],
+        drop_checks=[("pot", pot.room, pot.mask) for pot in chosen],
+    )
+    assert window.drops_left(room) == [pots[2]]
+    # Pottery is not what the counts go by now, and cannot be set
+    assert not window.panels.controls["pottery_mode"].isEnabled()
     # A pot emptied is collected like any check, so it is kept with the map and gone with it
     assert pots[0].name in window.tracker_data()["collected"]
     window._clear_map()
-    assert window.drops_left(room) == pots
+    assert window.drops_left(room) == chosen
+    # Once the game is no longer read, it goes by Pottery again
+    window.connected = False
+    assert window.drops_left(room) == pots and window.panels.controls["pottery_mode"].isEnabled()
+
+
+def test_a_pot_over_a_switch_is_counted_only_when_the_games_table_has_it(window):
+    # No value of Pottery makes it a check: that takes pots being shuffled as well
+    tile, switch = next((tile, drop) for tile, drops in DROPS.items() for drop in drops if drop.kind == "pot" and not drop.modes)
+    window.set_option("pottery_mode", "lottery")
+    assert switch not in window.drops_left(tile)
+    tables = {name: bytearray(size) for name, (_, size) in seed_map.DROP_CHECK_READS.items()}
+    tables["pot"][switch.room * 2 : switch.room * 2 + 2] = switch.mask.to_bytes(2, "little")
+    window.drop_checks_read(tables)
+    assert window.drops_left(tile) == [switch]
 
 
 def test_a_compass_alone_puts_the_seeds_boss_in_a_boss_room_already_on_the_map(window, app, monkeypatch):

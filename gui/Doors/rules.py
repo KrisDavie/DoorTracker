@@ -14,10 +14,10 @@ read from Bosses.py, for a room's boss once the player has picked it (gui/Doors/
 A door that is only come in by, like the sanctuary's north door, has no rule in Rules.py: the randomizer has it as
 blocked, in Doors.py. It is kept here as a way out that nothing opens.
 
-Three settings can be told from the game: a standard seed is one where Zelda has not been delivered yet, a
-swordless seed has its own mark where the sword is kept, and the ROM says whether the dam or the way in to the
-swamp's palace is moved. The rules set for those seeds are kept as holding in them. The seed's logic is taken as
-no-glitches.
+Some of the seed's settings the tracker knows (gui/Doors/seed_settings.py): whether it is standard and Zelda still
+to deliver, whether it is swordless, and its Item Functionality. The rules set for a seed with one of those are
+kept as holding in such a seed: each asks for the setting by name, as it would for an item. The seed's logic is
+taken as no-glitches.
 """
 
 import ast
@@ -28,12 +28,13 @@ from gui.Doors.checks import checks
 from gui.Doors.logic import (
     BLUE,
     EITHER,
+    EXPERT_ITEMS,
+    HARD_ITEMS,
     HEARTS,
     OPEN_FLOODGATE,
     ORANGE,
     READABLE,
     SHINING_LIGHT,
-    SWAMP_IN_PLACE,
     SWORDLESS,
     ZELDA_DELIVERED,
     Rule,
@@ -64,8 +65,10 @@ FUNCTIONS: tuple[tuple[types.FunctionType, Rule], ...] = (
 # What the randomizer asks about a setting of the seed that is read from the game, as it writes it in an "if" or in
 # a rule -> what holds in the seeds that have it
 SETTINGS: dict[str, Rule] = {
-    "world.swamp_patch_required[player]": ("not", SWAMP_IN_PLACE),
     "state.world.swords[player] == 'swordless'": SWORDLESS,
+    # Item Functionality, as a boss's rule asks about it and as one of CollectionState's tests does
+    "state.world.difficulty_adjustments[player] not in ['hard', 'expert']": ("not", ("any", HARD_ITEMS, EXPERT_ITEMS)),
+    "self.world.difficulty_adjustments[player] not in ['hard', 'expert']": ("not", ("any", HARD_ITEMS, EXPERT_ITEMS)),
 }
 # Tests whose definition asks about the seed's settings: the item that stands for them
 TESTS_BY_HAND = {

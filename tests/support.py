@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF
 
 from data.doors_data import dark_tiles, default_door_connections, ladders, open_edges, regions_to_doors, spiral_staircases, straight_staircases
 from data.worlds_data import dungeon_worlds
-from gui.Doors import seed_map
+from gui.Doors import seed_map, seed_settings
 from gui.Doors.checks import checks
 from gui.Doors.graph_model import GraphModel
 from gui.Doors.randomizer import doors_and_portals
@@ -83,13 +83,14 @@ def rom_reads(memory):
 
 def new_model(tab="Turtle_Rock", **flags):
     settings = {
+        **seed_settings.DEFAULTS,
         "hide_single_route_tiles": False,
         "prefer_fill_map": False,
-        "decoupled_doors": False,
         "vanilla_drops": True,
         "trim_rooms": True,
         "split_rooms": True,
-        "enemy_shuffle": False,
+        # A boss room's boss is not known until it is picked
+        "boss_shuffle": True,
     }
     settings.update(flags)
     return GraphModel(dungeon_worlds[tab], settings)

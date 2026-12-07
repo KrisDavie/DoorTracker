@@ -174,14 +174,31 @@ def test_the_player_marker_follows_an_arrival_in_another_part_of_a_split_superti
 
 
 def test_the_arrow_on_the_tab_of_the_players_dungeon_moves_no_tab(window, app):
-    bar = window.tabs.tabBar()
+    tabs = window.tab_bar.tabs
 
     def places():
         app.processEvents()
-        return [bar.tabRect(tab) for tab in range(bar.count())]
+        return [tab.geometry() for tab in tabs]
 
     before = places()
     window.highlight_dungeon("Eastern_Palace")
     assert places() == before
-    with_arrow = [bar.tabText(tab) for tab in range(bar.count()) if bar.tabIcon(tab).cacheKey() == window._tab_arrow.cacheKey()]
-    assert with_arrow == ["Eastern Palace"]
+    assert [tab.text() for tab in tabs if tab.icon().cacheKey() == window._tab_arrow.cacheKey()] == ["Eastern Palace"]
+
+
+def test_the_tabs_go_onto_more_rows_when_the_window_is_too_narrow_for_one(window, app):
+    bar, tabs = window.tab_bar, window.tab_bar.tabs
+
+    def rows():
+        app.processEvents()
+        return sorted({tab.y() for tab in tabs})
+
+    # The test screen is narrower than the window, so there is more than one row to begin with
+    before, row = len(rows()), tabs[0].height()
+    window.resize(400, window.height())
+    # Every tab is in the bar, and the bar is as tall as its rows
+    assert len(rows()) > before and max(tab.geometry().right() for tab in tabs) < bar.width()
+    assert bar.height() == row * len(rows())
+    # A click on a tab of any row shows its page
+    QTest.mouseClick(tabs[-1], Qt.MouseButton.LeftButton)
+    assert window.current_dungeon() == list(window.pages)[-1]

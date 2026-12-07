@@ -4,7 +4,7 @@ import argparse
 import asyncio
 import math
 from collections.abc import Container, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 import grpc.aio
@@ -13,7 +13,7 @@ import sni.sni_pb2 as sni_pb2
 import sni.sni_pb2_grpc as sni
 from data.doors_data import dark_tiles, door_coordinates, doors_data
 from gui.Doors import link_sprite, seed_map
-from gui.Doors.logic import DUNGEON_NUMBERS, ITEMS_AT, ITEMS_LENGTH, SWAMP_PATCH_AT
+from gui.Doors.logic import DUNGEON_NUMBERS, ITEMS_AT, ITEMS_LENGTH
 from gui.Doors.rooms import tile_of
 
 # After gui.Doors.logic, which makes the randomizer importable
@@ -51,7 +51,6 @@ check_addresses = {
     "prize": (SAVEDATA_START + 0x472, 0x2),
     "items": (SAVEDATA_START + ITEMS_AT, ITEMS_LENGTH),
     "dungeon": mem_addresses["dungeon"],  # which dungeon's keys the game is counting apart
-    "swamp_patch": (SWAMP_PATCH_AT, 0x1),  # whether the seed has moved the dam or the way in to the swamp's palace
 }
 READINGS_PER_CHECK_READ = 10
 
@@ -150,8 +149,10 @@ class TrackerPage(Protocol):
 class TrackerUI(Protocol):
     """What the tracker needs from the window."""
 
-    device: str | None
+    device: str | None  # the one last read from, which is picked again if SNI still lists it
+    devices_wanted: bool  # the window wants set_devices called with SNI's list as it is now
     connected: bool  # reading from a device through SNI
+    lost: bool  # the last try to reach SNI or the device failed, and SNI has not answered since
 
     @property
     def seed_map_wanted(self) -> bool: ...  # the window has a use for seed_map_read
@@ -161,7 +162,7 @@ class TrackerUI(Protocol):
 
     def set_title(self, text: str) -> None: ...
 
-    def set_devices(self, uris: list[str]) -> None: ...
+    def set_devices(self, uris: list[str], current: str | None) -> None: ...  # what SNI lists, and the one in use
 
     def race_rom_warning(self) -> None: ...
 
@@ -173,6 +174,8 @@ class TrackerUI(Protocol):
     def seed_map_read(self, seed: seed_map.SeedMap) -> None: ...
 
     def player_sprite_read(self, heads: list[bytes]) -> None: ...  # as link_sprite.decode gives them
+
+    def drop_checks_read(self, tables: Mapping[str, bytes]) -> None: ...  # by name in seed_map.DROP_CHECK_READS
 
     def highlight_dungeon(self, name: str | None) -> None: ...
 
@@ -196,7 +199,9 @@ class Stay:
     cycle_skipped: bool = False
     was_mirroring: bool = False
     boss_just_killed: bool = False
-    resumed: bool = False  # the player did not walk in: the tracker reconnected, or another game was loaded
+    # True if the player may have been in the dungeon before this Stay was made: the door they came in by is then
+    # unknown, so the first room read adds no entrance
+    resumed: bool = False
     fell_in: bool = False  # the player came into the dungeon falling, down a drop
 
 
@@ -204,10 +209,13 @@ class Stay:
 class Game:
     """What the tracker remembers about the game being read. Forgotten when another seed is loaded."""
 
-    stay: Stay
+    # resumed=True: when a game is first read, the player may already be in a dungeon. A reading outside a dungeon
+    # replaces this with Stay(), whose first room does add an entrance
+    stay: Stay = field(default_factory=lambda: Stay(resumed=True))
     seed_hash: str | None = None  # None until the game is first read
     seed: seed_map.SeedMap | None = None  # the seed's own map, read from the ROM the first time the window asks
     heads: list[bytes] | None = None  # the player's head as the game's sprite has it, read from the ROM once
+    drop_checks: dict[str, bytes] | None = None  # which pots and enemies the seed made checks of, read from the ROM once
     # These outlast leaving a dungeon
     was_transitioning: bool = False
     was_falling: bool = False
@@ -217,11 +225,10 @@ class Game:
 async def sni_probe(ui: TrackerUI, args: argparse.Namespace, forced_autotrack: bool = False, device: str | None = None) -> None:
     """Run tracking, reconnecting on SNI/device errors."""
     last_error = None
-    seen = {"in_dungeon": False}  # kept across reconnects
     while True:
         channel = grpc.aio.insecure_channel(f"localhost:{args.port}")
         try:
-            await _sni_session(ui, args, channel, forced_autotrack, device or ui.device, seen)
+            await _sni_session(ui, args, channel, forced_autotrack, device or ui.device)
             return  # race rom
         except (grpc.aio.AioRpcError, OSError) as error:
             details = (error.details() if isinstance(error, grpc.aio.AioRpcError) else None) or str(error)
@@ -229,35 +236,31 @@ async def sni_probe(ui: TrackerUI, args: argparse.Namespace, forced_autotrack: b
                 print(f"Auto-tracking lost its connection: {details}")
                 last_error = details
             ui.set_title(f"Janker Door Tracker -Reconnecting... ({details.split(chr(59))[0][:70]})")
+            ui.lost = True
         finally:
             ui.connected = False
             await channel.close()
         await asyncio.sleep(RETRY_SECONDS)
 
 
-async def _sni_session(
-    ui: TrackerUI, args: argparse.Namespace, channel, forced_autotrack: bool, device: str | None, seen: dict[str, bool]
-) -> None:
-    """Track over one connection. Returns to stop tracking; raises AioRpcError if the connection drops.
-
-    seen["in_dungeon"] is updated on every reading, for the next session to pick up.
-    """
+async def _sni_session(ui: TrackerUI, args: argparse.Namespace, channel, forced_autotrack: bool, device: str | None) -> None:
+    """Track over one connection. Returns to stop tracking; raises AioRpcError if the connection drops."""
     debug = args.debug
     stub = sni.DevicesStub(channel)
     while True:
         response = await stub.ListDevices(sni_pb2.DevicesRequest(kinds=""))
-        if len(response.devices) > 0:
+        ui.lost = False
+        ui.devices_wanted = False
+        uris = [found.uri for found in response.devices]
+        if uris:
             break
-        else:
-            ui.set_title("Janker Door Tracker -Waiting for devices...")
-            await asyncio.sleep(1)
-    ui.set_devices([_device.uri for _device in response.devices])
-
-    if device and device in [x.uri for x in response.devices]:
-        dev_uri = device
-    else:
-        dev_uri = response.devices[0].uri
+        # The window is told of an empty list too: the device it last listed has gone
+        ui.set_devices([], None)
+        ui.set_title("Janker Door Tracker -Waiting for devices...")
+        await asyncio.sleep(1)
+    dev_uri = device if device is not None and device in uris else uris[0]
     ui.device = dev_uri
+    ui.set_devices(uris, dev_uri)
     if debug:
         print("Found device: " + response.devices[0].uri)
     dev_addrspace = 0
@@ -277,14 +280,17 @@ async def _sni_session(
             f"Janker Door Tracker -Auto-tracking Forced (!! Race Rom Detected !!) (Connected to {dev_uri})"
         )
 
-    # Reconnected mid-dungeon: the first room seen is not a dungeon entry
-    game = Game(Stay(resumed=seen["in_dungeon"]))
+    game = Game()
     old_data = {k: None for k in mem_request_names}
 
     # Main loop for data collection
     while True:
         try:
             stay = game.stay
+            if ui.devices_wanted:
+                ui.devices_wanted = False
+                response = await stub.ListDevices(sni_pb2.DevicesRequest(kinds=""))
+                ui.set_devices([found.uri for found in response.devices], dev_uri)
             mem_req = sni_pb2.MultiReadMemoryRequest(uri=dev_uri, requests=list(mem_request.values()))
             mem_data = await mem_stub.MultiRead(mem_req)
             data = des_data(mem_request_names, mem_data)
@@ -302,18 +308,20 @@ async def _sni_session(
                 if game.seed_hash is not None:
                     # Another game was loaded and the connection stayed up. What is remembered is the old game's:
                     # acting on it would link its last door to this game's first room
-                    game = Game(Stay(resumed=True))
+                    game = Game()
                     stay = game.stay
                 game.seed_hash = data["seed_hash"]
             # The rest of what this reading needs is read before the window is told any of it. The user can open
             # another map while a read is waited for: seed_seen settles which map this game's readings go on, and
             # nothing is waited for between it and the last of them
             race = data["race"] == "01" and not forced_autotrack
-            checks = heads = None
+            checks = heads = drop_checks = None
             # Nothing more is read of a race seed
             if not race:
                 if game.heads is None:
                     heads = game.heads = link_sprite.decode(await read_rom(mem_stub, dev_uri, dev_addrspace, mem_mapping, link_sprite.READS))
+                if game.drop_checks is None:
+                    drop_checks = game.drop_checks = await read_rom(mem_stub, dev_uri, dev_addrspace, mem_mapping, seed_map.DROP_CHECK_READS)
                 if readings_to_check_read == 0:
                     readings_to_check_read = READINGS_PER_CHECK_READ
                     reply = await mem_stub.MultiRead(sni_pb2.MultiReadMemoryRequest(uri=dev_uri, requests=list(check_request.values())))
@@ -339,6 +347,8 @@ async def _sni_session(
 
             if heads is not None:
                 ui.player_sprite_read(heads)
+            if drop_checks is not None:
+                ui.drop_checks_read(drop_checks)
             if checks is not None:
                 ui.checks_read(checks)
             # If the checks just read are what made it wanted, it is not read from the ROM until the next reading
@@ -382,11 +392,9 @@ async def _sni_session(
                         new_door = find_closest_door(stay.current_x, stay.current_y, stay.eg_tile, stay.previous_layer)
                         ui.pages[dungeon_ids[stay.previous_dungeon]].auto_add_lobby(new_door)
                 game.stay = Stay()
-                seen["in_dungeon"] = False
                 await asyncio.sleep(0.1)
                 continue
 
-            seen["in_dungeon"] = True
             stay.previous_dungeon = data["dungeon"]
             ui.highlight_dungeon(dungeon_ids[data["dungeon"]])
 

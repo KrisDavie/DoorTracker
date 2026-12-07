@@ -10,7 +10,19 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPixmap, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
 
-from gui.Doors.logic import BIG_KEYS, BOTTLES, FIRST_HEARTS, HEARTS, MAGIC_BARS, OPEN_FLOODGATE, SHINING_LIGHT, STARTING_ITEMS, hearts_held, with_hearts
+from gui.Doors.logic import (
+    BIG_KEYS,
+    BOTTLES,
+    FIRST_HEARTS,
+    HEARTS,
+    MAGIC_BARS,
+    OPEN_FLOODGATE,
+    SHINING_LIGHT,
+    STARTING_ITEMS,
+    ZELDA_DELIVERED,
+    hearts_held,
+    with_hearts,
+)
 from gui.Doors.randomizer import FOLDER
 
 PICTURES = FOLDER / "data" / "itemgfx"  # the randomizer's own, 32 pixels high
@@ -35,6 +47,7 @@ PICTURE_NAMES = {
     "Magic Upgrade (1/4)": "Quarter Magic",
     **dict.fromkeys(BOTTLES, "Bottle"),
     OPEN_FLOODGATE: "Whirlpool",
+    ZELDA_DELIVERED: "Zelda (Head)",
     SHINING_LIGHT: "attic-opened",
 }
 BIG_KEY_PICTURE = "Big Key"
@@ -71,7 +84,7 @@ EQUIPMENT = [
 ]
 SLOTS = [slot for row in (*MENU, ABILITIES, EQUIPMENT, UPGRADES) for slot in row]
 # Not items: what has been done, under the upgrades
-DONE = [one(OPEN_FLOODGATE), Slot((SHINING_LIGHT,), empty="attic")]
+DONE = [one(OPEN_FLOODGATE), Slot((SHINING_LIGHT,), empty="attic"), one(ZELDA_DELIVERED)]
 SWORDS = EQUIPMENT[0].items  # each one's picture has its level on it, 1 to 4
 NUMBER_FROM = 18  # that number is right of this and below it, in a picture 32 across
 NUMBER_EDGE = 2  # how far the edge put round it reaches: one of the picture's own pixels, which are doubled
@@ -413,6 +426,12 @@ class ItemsPanel(QWidget):
         event.accept()
 
     mouseReleaseEvent = mouseDoubleClickEvent = mousePressEvent
+
+    def show_slot(self, item: str, shown: bool) -> None:
+        """Show or hide the cell of the slot an item is in."""
+        for slot, label in self.slots:
+            if item in slot.items:
+                label.setVisible(shown)
 
     def set_open(self, is_open: bool) -> None:
         """Show everything, or only the tab."""

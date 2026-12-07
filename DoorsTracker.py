@@ -16,7 +16,6 @@ from PySide6.QtCore import QByteArray, QPointF, QSize, QStandardPaths, Qt, QTime
 from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPalette, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
-    QCheckBox,
     QDialog,
     QFileDialog,
     QGridLayout,
@@ -24,7 +23,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QMainWindow,
     QMessageBox,
-    QSlider,
+    QStackedWidget,
     QTabWidget,
     QToolButton,
     QVBoxLayout,
@@ -36,13 +35,15 @@ from data.doors_data import dungeon_lobbies, eg_tile_multiuse
 from data.vanilla_data import vanilla_layout_optimized
 from data.worlds_data import World, dungeon_worlds
 from gui import files
-from gui.Doors import link_sprite, rooms, seed_map, spoiler
+from gui.Doors import link_sprite, rooms, seed_map, seed_settings, spoiler
 from gui.Doors.bosses import BOSSES
 from gui.Doors.checks import DROPS, Drop, checks
 from gui.Doors.kill_rooms import NA, PICKS
 from gui.Doors.layout import REPEL_RANGE
-from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, events_held, items_held, settings_held, small_keys
+from gui.Doors.logic import COMPASSES, MAPS, STARTING_ITEMS, SWORDLESS, events_held, items_held, small_keys
 from gui.qt.graph_page import Assets, GraphPage
+from gui.qt.settings_panel import FAINT_COLOUR, OPTIONS, SettingsPanels, in_range
+from gui.qt.tab_rows import TabRows
 
 WINDOW_SIZES = {"small": (1064, 632), "medium": (1588, 888), "large": (2088, 1144)}
 TITLE = "Janker Door Tracker"
@@ -59,31 +60,48 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "autosave": True,
     "tab": None,  # dungeon of the selected tab
     "window": None,  # QWidget.saveGeometry(), as hex
-    # View and Experimental menus
+    "show_items": True,  # the items panel is open; its tab changes this
+    # The View panel
     "show_all_doors": False,
     "show_checks": True,
+    "labels": True,
     "show_fps": False,
-    "show_items": True,  # the items panel is open; its tab changes this
-    "hide_single_route_tiles": False,
-    "decoupled_doors": False,
-    "vanilla_drops": True,
     "trim_rooms": True,
     "split_rooms": True,
-    # Toolbar
+    "hide_single_route_tiles": False,
     "auto_join": True,
-    "spacing": float(REPEL_RANGE),
-    "dead_end_pull": 2.5,
-    "circle_repulsion": False,
-    "show_repulsion": False,
     "simulate": False,
     "follow_player": False,
-    "labels": True,
+    "spacing": float(REPEL_RANGE),
+    "dead_end_pull": 2.5,
+    "repulsion": "rooms",
+    "show_repulsion": False,
+    # The seed's settings, which the Seed panel shows. They are also kept with each map, which brings its own when
+    # it is opened: these are what the window starts with
+    **seed_settings.DEFAULTS,
+    # The Tracking panel
     "map_reveals": False,
     "compass_reveals": False,
-    "pottery": False,
-    "enemy_drops": False,
-    "enemy_shuffle": False,
+    # No control, and a saved value is not read: no seed moves where a hole lands (link_doors_prep in the
+    # randomizer's DoorShuffle.py)
+    "vanilla_drops": True,
 }
+UNREAD_SETTINGS = {"vanilla_drops"}
+
+
+def right_kind(name: str, value: Any) -> bool:
+    """Whether a value read from a file is one a setting can have."""
+    default = DEFAULT_SETTINGS[name]
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, str):
+        # One of a dropdown's choices
+        return value in [choice for choice, _label in OPTIONS[name].choices]
+    if isinstance(default, float):
+        # yaml also reads .nan and .inf as numbers
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    # A setting with no default is text, once it has a value
+    return value is None or isinstance(value, str)
 
 
 def read_settings(file: Path) -> dict[str, Any]:
@@ -93,18 +111,9 @@ def read_settings(file: Path) -> dict[str, Any]:
         raise ValueError("not a list of settings")
     settings = {}
     for name, value in saved.items():
-        if name not in DEFAULT_SETTINGS:
+        if name not in DEFAULT_SETTINGS or name in UNREAD_SETTINGS:
             continue
-        default = DEFAULT_SETTINGS[name]
-        if isinstance(default, bool):
-            right_kind = isinstance(value, bool)
-        elif isinstance(default, float):
-            # yaml also reads .nan and .inf as numbers
-            right_kind = isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-        else:
-            # A setting with no default is text, once it has a value
-            right_kind = value is None or isinstance(value, str)
-        if not right_kind:
+        if not right_kind(name, value):
             raise ValueError(f"{name}: {value!r}")
         settings[name] = value
     return settings
@@ -121,11 +130,17 @@ def read_autosave(file: Path) -> dict[str, Any]:
     return data
 
 
-# What a room counts down, by the save data's table of them -> the toolbar box that says to
-COUNTED = {"pot": "pottery", "enemy": "enemy_drops"}
+# What a room counts down, by the save data's table of them -> the setting that says which of them are checks
+COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
 # The items and small keys held on a new map
 NOTHING_HELD: tuple[frozenset[str], dict[str, int]] = (STARTING_ITEMS, {})
+# What older versions saved among the items held, and is not one: a swordless seed, and a seed with the swamp's dam
+# and palace where they were
+OLD_ITEMS = {SWORDLESS, "swamp in place"}
 TAB_ARROW = QSize(8, 10)  # the arrow on the tab of the dungeon the player is in
+# The light on the Tracking tab: auto-tracking is off, cannot reach SNI or the device, is waiting for a device, or is
+# reading one
+LIGHT_OFF, LIGHT_LOST, LIGHT_WAITING, LIGHT_READING = FAINT_COLOUR, "#d04848", "#e0c040", "#40c060"
 # What the Help menu shows
 AI_DISCLOSURE = "<p>This tracker was written with Claude. Sorry about that.</p>"
 CREDITS = (
@@ -357,9 +372,12 @@ class MainWindow(QMainWindow):
         # restoreGeometry returns False for bytes that are not a geometry
         if not (geometry and self.restoreGeometry(QByteArray.fromHex(geometry.encode()))):
             self.resize(*WINDOW_SIZES[args.size or "medium"])
-        self.device: str | None = None
+        self.device: str | None = None  # the one the auto-tracker last read from
+        self.devices_wanted = False  # the Device list's refresh button was pressed: the auto-tracker lists them again
         self._connected = False
+        self._lost = False
         self._game_seed: str | None = None  # the seed of the game being read, once the auto-tracker has said
+        self._game_drops: dict[str, bytes] | None = None  # see drop_checks_read
         self.cheat_wanted = False  # the cheat was asked for, and has not been done yet
         self._adopt_seed = False  # see new_map
         self.sni_task: asyncio.Task | None = None
@@ -368,14 +386,46 @@ class MainWindow(QMainWindow):
         eg_map = Path(__file__).parent / "data" / "maps" / "egmap.png"
         self.assets = Assets(Image.open(eg_map))
 
-        self.tabs = QTabWidget()
-        # The toolbar is above the tabs: what it sets is the same in every tab
+        # A saved slider value outside the slider's range is brought into it
+        for name, option in OPTIONS.items():
+            if option.slider:
+                self.settings[name] = in_range(option, self.settings[name])
+        # A tab for each dungeon, and under them the page of the one picked
+        self.tab_bar = TabRows()
+        self.tabs = QStackedWidget()
+        self.tab_bar.current_changed.connect(self.tabs.setCurrentIndex)
         central = QWidget()
         column = QVBoxLayout(central)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        column.addWidget(self._build_toolbar())
-        column.addWidget(self.tabs, 1)
+        column.addWidget(self._build_status_row())
+        column.addWidget(self.tab_bar)
+        # The Seed, View and Tracking panels are over the top right corner of the map, in whichever tab is shown:
+        # what they set is the same in every tab. They share the pages' place in the layout, which keeps them in
+        # its corner
+        self.panels = SettingsPanels(
+            self.settings,
+            self.set_option,
+            {
+                # The View panel's act on the tab shown
+                "fit": self._fit,
+                "relayout": self._relayout,
+                "reconnect": self._reconnect,
+                "refresh_devices": self._refresh_devices,
+                "reveal_all": self._reveal_all,
+            },
+        )
+        self.tracking_box = self.panels.boxes["tracking"]
+        # clicked, not toggled: only a tick made by hand
+        self.tracking_box.clicked.connect(self._tracking_clicked)
+        self.device_list = self.panels.dropdowns["device"]
+        # Only a pick made by hand: filling the list is not one
+        self.device_list.activated.connect(self._device_picked)
+        self.set_devices([], None)
+        over = QGridLayout()
+        over.addWidget(self.tabs, 0, 0)
+        over.addWidget(self.panels, 0, 0, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignRight)
+        column.addLayout(over, 1)
         self.setCentralWidget(central)
         self.pages: dict[str, GraphPage] = {}  # by dungeon, in tab order
         for dungeon, world in dungeon_worlds.items():
@@ -383,12 +433,13 @@ class MainWindow(QMainWindow):
                 continue
             page = GraphPage(self, world, self.assets, use_gl=not args.no_gl)
             self.pages[dungeon] = page
-            self.tabs.addTab(page, dungeon.replace("_", " "))
+            self.tabs.addWidget(page)
+            self.tab_bar.add_tab(dungeon.replace("_", " "))
         # The tab of the dungeon the player is in has an arrow. Every other tab has the arrow's space, so that no
         # tab moves when the arrow does
-        self.tabs.setIconSize(TAB_ARROW)
-        self._tab_arrow, self._no_tab_arrow = tab_arrows(self.tabs.palette().color(QPalette.ColorRole.WindowText))
-        self.highlight_dungeon(None)
+        self._tab_arrow, self._no_tab_arrow = tab_arrows(self.tab_bar.palette().color(QPalette.ColorRole.WindowText))
+        self._arrow_on: str | None = None  # the dungeon whose tab has it
+        self._show_tab_arrow()
         if self.settings["tab"] in self.pages:
             self.select_dungeon(self.settings["tab"])
         self.tabs.currentChanged.connect(self._tab_changed)
@@ -407,39 +458,12 @@ class MainWindow(QMainWindow):
         self.autosave_action.toggled.connect(self._set_autosave)
         file_menu.addAction(self.autosave_action)
         file_menu.addSeparator()
-        file_menu.addAction("Stop Auto-tracking", self.stop_tracking)
-        file_menu.addAction("Reconnect to SNI", self._reconnect)
-        self.devices_menu = file_menu.addMenu("Devices")
-        self.set_devices([])
-        file_menu.addSeparator()
         file_menu.addAction("Exit", self.close)
-
-        view_menu = bar.addMenu("View")
-        view_menu.addAction("Fit to window", self._fit)
-        view_menu.addAction("Re-layout", self._relayout)
-        experimental = bar.addMenu("Experimental")
-        for menu, label, name in (
-            (view_menu, "Show All Doors", "show_all_doors"),
-            (view_menu, "Show Checks", "show_checks"),
-            (view_menu, "Show FPS", "show_fps"),
-            (experimental, "Hide Single Route Tiles", "hide_single_route_tiles"),
-            (experimental, "Enable Decoupled Support", "decoupled_doors"),
-            (experimental, "Drops Are Not Shuffled", "vanilla_drops"),
-            (experimental, "Trim Rooms", "trim_rooms"),
-            (experimental, "Split Partitioned Rooms", "split_rooms"),
-        ):
-            action = QAction(label, self, checkable=True)
-            action.setChecked(self.settings[name])
-            action.setObjectName(name)
-            action.toggled.connect(self._option_toggled)
-            menu.addAction(action)
-        experimental.addSeparator()
-        experimental.addAction("Cheat: Reveal All Tiles", self._reveal_all)
         help_menu = bar.addMenu("Help")
         help_menu.addAction("AI Disclosure", self._ai_disclosure)
         help_menu.addAction("Credits", self._credits)
 
-    # What the menus and the toolbar call. Signals go to methods, never lambdas: Qt keeps a lambda that holds the
+    # What the menus and the panels call. Signals go to methods, never lambdas: Qt keeps a lambda that holds the
     # window alive, and the window with it after it has closed
 
     def _tab_changed(self) -> None:
@@ -453,8 +477,20 @@ class MainWindow(QMainWindow):
     @connected.setter
     def connected(self, connected: bool) -> None:
         self._connected = connected
+        self._show_tracking()
         if not connected:
             self._game_seed = None  # the next game read need not be the same one
+            self._set_game_drops(None)
+
+    @property
+    def lost(self) -> bool:
+        """The auto-tracker's last try to reach SNI or the device failed, and SNI has not answered since."""
+        return self._lost
+
+    @lost.setter
+    def lost(self, lost: bool) -> None:
+        self._lost = lost
+        self._show_tracking()
 
     def _open(self) -> None:
         self.load_file()
@@ -530,83 +566,50 @@ class MainWindow(QMainWindow):
             entrances = {name: door for name, door in seed.entrances.items() if name in dungeon_lobbies[page.tab_world]}
             page.show_seed(links, entrances, marks)
 
-    def _option_toggled(self, checked: bool) -> None:
-        """A menu option or a toolbar box, named after its setting, was toggled."""
-        self.set_option(self.sender().objectName(), checked)
+    def _tracking_clicked(self, on: bool) -> None:
+        if on:
+            self.start_tracking()
+        else:
+            self.stop_tracking()
 
-    def _slider_moved(self, value: int) -> None:
-        name = self.sender().objectName()
-        self.set_option(name, value / self._slider_steps[name])
+    def _refresh_devices(self) -> None:
+        self.devices_wanted = True
 
-    def _device_picked(self) -> None:
-        self.start_tracking(device=self.sender().objectName())
+    def _show_tracking(self) -> None:
+        """Show whether auto-tracking is on, in the Tracking panel's tick box and the light on its tab. The devices
+        are only listed, and can only be picked from, while it is."""
+        on = self.sni_task is not None
+        self.tracking_box.setChecked(on)
+        self.device_list.setEnabled(on and self.device_list.count() > 0)
+        self.panels.buttons["refresh_devices"].setEnabled(on)
+        if not on:
+            colour = LIGHT_OFF
+        elif self.connected:
+            colour = LIGHT_READING
+        else:
+            colour = LIGHT_LOST if self.lost else LIGHT_WAITING
+        self.panels.set_light("Tracking", colour)
+
+    def _device_picked(self, place: int) -> None:
+        self.start_tracking(device=self.device_list.itemText(place))
 
     def _force_tracking(self) -> None:
         self.start_tracking(forced=True, device=self.device)
 
-    def _build_toolbar(self) -> QWidget:
-        toolbar = QWidget()
-        row = QHBoxLayout(toolbar)
+    def _build_status_row(self) -> QWidget:
+        """The row above the tabs: what the mouse is over, and the FPS readout."""
+        status_row = QWidget()
+        row = QHBoxLayout(status_row)
         row.setContentsMargins(6, 3, 6, 3)
-
-        self.boxes: dict[str, QCheckBox] = {}  # by setting
-
-        def add_box(name: str, label: str, tip: str = "") -> None:
-            box = QCheckBox(label)
-            box.setToolTip(tip)
-            box.setChecked(self.settings[name])
-            box.setObjectName(name)
-            box.toggled.connect(self._option_toggled)
-            row.addWidget(box)
-            self.boxes[name] = box
-
-        self.sliders: dict[str, QSlider] = {}  # by setting
-        self._slider_steps: dict[str, int] = {}  # slider steps per unit of its setting
-
-        def add_slider(name: str, label: str, low: int, high: int, width: int, steps_per_unit: int) -> None:
-            slider = QSlider(Qt.Orientation.Horizontal)
-            slider.setRange(low, high)
-            # A saved value outside the range is brought into it
-            slider.setValue(round(min(max(self.settings[name] * steps_per_unit, low), high)))
-            self.settings[name] = slider.value() / steps_per_unit
-            slider.setFixedWidth(width)
-            slider.setObjectName(name)
-            self._slider_steps[name] = steps_per_unit
-            slider.valueChanged.connect(self._slider_moved)
-            row.addWidget(QLabel(label))
-            row.addWidget(slider)
-            self.sliders[name] = slider
-
-        add_box("auto_join", "Join fitting rooms")
-        add_slider("spacing", "Spacing", 10, 200, 120, 1)
-        add_slider("dead_end_pull", "Dead-end pull", 10, 40, 80, 10)
-        add_box("circle_repulsion", "Circle repulsion", "Experiment: each block repels as one circle around all its rooms")
-        add_box(
-            "show_repulsion",
-            "Show repulsion",
-            "Draw what pushes blocks apart. Two blocks push when the same kind of outline overlaps.\n"
-            "Solid: the push between rooms, which reaches as far as the Spacing slider says.\n"
-            "With Circle repulsion the dashed circles carry the slider's reach, and the rooms only push at close range.\n"
-            "Hatched: a pinned block, which pushes but is not moved.",
-        )
-        add_box("simulate", "Simulate")
-        add_box("follow_player", "Follow player")
-        add_box("labels", "Labels")
-        add_box("map_reveals", "Map reveals rooms", "Once a dungeon's map is held, its tab gets its rooms, links and entrances from the game")
-        add_box("compass_reveals", "Compass reveals bosses", "Once a dungeon's compass is held, each boss room on its tab shows its boss")
-        # Named as the randomizer names the settings they are for
-        add_box("pottery", "Pottery", "For a seed with Pottery set to Dungeon Pots or Lottery: each room counts down its pots not yet emptied")
-        add_box("enemy_drops", "Enemy Drops", "For a seed with Enemy Drops set to Underworld Enemies: each room counts down its enemies' drops not yet taken")
-        add_box("enemy_shuffle", "Enemy Shuffle", "For a seed with Enemy Shuffle on: each kill room shows its enemies, to pick the kind of each")
         self.status = QLabel("")  # what the mouse is over
         self.status.setMinimumWidth(50)
         row.addWidget(self.status, 1)
-        # View -> Show FPS: frames the tab in view drew in the last second, and how long the last one took
+        # The View panel's FPS box: frames the tab in view drew in the last second, and how long the last one took
         self.fps_label = QLabel("")
         self.fps_label.setMinimumWidth(self.fps_label.fontMetrics().horizontalAdvance("000 fps  00.0 ms") + 8)
         self.fps_label.setVisible(self.settings["show_fps"])
         row.addWidget(self.fps_label)
-        return toolbar
+        return status_row
 
     def set_setting(self, name: str, value: Any) -> None:
         """Change a setting and keep it for the next launch."""
@@ -622,13 +625,19 @@ class MainWindow(QMainWindow):
                     self, "Settings not saved", f"{file}\n\n{error!r}\n\nSettings changed from now on are not kept."
                 )
 
-    def set_option(self, name: str, value: bool | float) -> None:
+    def set_option(self, name: str, value: bool | float | str) -> None:
         """Change a setting the pages act on, in every tab."""
         self.set_setting(name, value)
+        # Its control shows it, if this was not the control's doing
+        if name in OPTIONS:
+            self.panels.show_value(name, value)
         if name == "show_fps":
             self.fps_label.setVisible(bool(value))
         for page in self.pages.values():
             page.option_changed(name)
+        if name in seed_settings.DEFAULTS:
+            # The seed's settings are kept with the map
+            self.map_changed()
         if name in COUNTED.values():
             for page in self.pages.values():
                 page.scene.update()
@@ -643,7 +652,7 @@ class MainWindow(QMainWindow):
 
     def load_file(self, file: str | None = None) -> bool:
         """Open a tracker file or a spoiler log, asking for the file if none is given. Returns whether a map was
-        loaded: False leaves the window as it was."""
+        loaded: False leaves the map as it was."""
         if file is None:
             file, _ = QFileDialog.getOpenFileName(self, "Open Tracker Data", ".", "Yaml Files (*.yaml *.yml);;All Files (*)")
         if not file:
@@ -676,7 +685,7 @@ class MainWindow(QMainWindow):
             answer = self._ask(
                 "Different seed",
                 "This map is for a different seed from the game being tracked.\n\n"
-                "Disconnecting opens it and stops auto-tracking. File -> Reconnect to SNI starts tracking again, "
+                "Disconnecting opens it and stops auto-tracking. Tracking -> Reconnect to SNI starts tracking again, "
                 "and brings back the game's own map.",
                 DISCONNECT,
                 CANCEL,
@@ -687,27 +696,61 @@ class MainWindow(QMainWindow):
         if self._save_timer.isActive():
             # The map on screen is about to be replaced: its last changes go to its autosave first
             self._write_autosave()
-        self.load_data(data)
+        try:
+            self.load_data(data)
+        except Exception as error:
+            traceback.print_exc()
+            QMessageBox.warning(self, "File not opened", f"{file}\n\n{error!r}\n\nThe map has been left as it was.")
+            return False
         if spoiled is not None:
             self._show_rooms(self.pages.values(), *spoiled)
         return True
 
     def load_data(self, data: dict[str, Any]) -> None:
-        """Show the map a tracker file holds."""
+        """Show the map a tracker file holds. If any of it cannot be shown, the map that was on screen is put back
+        and the error is raised."""
+        before, adopt, cheat = self.tracker_data(), self._adopt_seed, self.cheat_wanted
+        try:
+            self._show_data(data)
+        except Exception:
+            self._show_data(before)
+            self._adopt_seed, self.cheat_wanted = adopt, cheat
+            raise
+
+    def _show_data(self, data: dict[str, Any]) -> None:
         if "Agahnims_Tower" in data:
             data["Castle_Tower"] = data.pop("Agahnims_Tower")
-        # All of these are read before any is kept: one that cannot be leaves the window as it was
         seed_hash = data.pop("seed_hash", None)
         collected = set(data.pop("collected", None) or [])
         # A file from before these were saved has neither
         items, keys = data.pop("items", None), data.pop("small_keys", None)
-        held = NOTHING_HELD if items is None else (frozenset(items), dict(keys or {}))
+        if items is not None and not isinstance(items, list):
+            raise ValueError(f"items: {items!r}")
+        # The seed's settings the map was saved with. One the file does not have stays as it is, and so does one
+        # this version does not know
+        seed = data.pop("seed", {})
+        if not isinstance(seed, dict):
+            raise ValueError(f"seed: {seed!r}")
+        seed = {name: value for name, value in seed.items() if name in seed_settings.DEFAULTS}
+        for name, value in seed.items():
+            if not right_kind(name, value):
+                raise ValueError(f"seed {name}: {value!r}")
+        if items is not None:
+            # A file from before the seed's settings were saved has two of them among the items held
+            if SWORDLESS in items:
+                seed.setdefault("swordless", True)
+            items = frozenset(items) - OLD_ITEMS
+        held = NOTHING_HELD if items is None else (items, dict(keys or {}))
         self.seed_hash, self.collected = seed_hash, collected
         self._forget_game(held)
         self._adopt_seed = False
         for dungeon, dungeon_data in data.items():
             if dungeon in self.pages:
                 self.pages[dungeon].load_yaml(dungeon_data)
+        # Last, once nothing can fail: a setting is also written to the settings file, which is not put back
+        for name, value in seed.items():
+            if self.settings[name] != value:
+                self.set_option(name, value)
 
     def save_file(self) -> None:
         file, _ = QFileDialog.getSaveFileName(self, "Save Tracker Data", ".", "Yaml Files (*.yaml *.yml);;All Files (*)")
@@ -729,6 +772,7 @@ class MainWindow(QMainWindow):
         data["collected"] = sorted(self.collected)
         items, keys = self._held
         data["items"], data["small_keys"] = sorted(items), dict(keys)
+        data["seed"] = {name: self.settings[name] for name in seed_settings.DEFAULTS}
         return data
 
     # ----------------------------------------------------------------- autosave
@@ -936,21 +980,46 @@ class MainWindow(QMainWindow):
         if collected != self.collected:
             # This also puts back any check clicked on the map that the game does not agree with
             self._set_collected(collected)
-        items = items_held(memory["items"]) | events_held(memory["room"]) | settings_held(memory["swamp_patch"])
+        # What the game shows of the seed's settings takes the place of what the Seed panel had
+        for name, value in seed_settings.read(memory["items"]).items():
+            if self.settings[name] != value:
+                self.set_option(name, value)
+        items = items_held(memory["items"]) | events_held(memory["room"])
         held = items, small_keys(memory["items"], memory["dungeon"][0])
         if held != self._held:
             # This also puts back anything clicked in the items panel that the game does not agree with
             self.set_held(*held)
 
     def drops_left(self, tile: rooms.Tile) -> list[Drop]:
-        """The pots, and the enemies, of a supertile still to be had, of the kinds the toolbar says this seed makes
-        checks of.
+        """The pots, and the enemies, of a supertile that are checks and still to be had.
 
-        Which ones a seed made checks of is not read from the game: that would say where they are. So this is
-        right for a seed where every dungeon pot is a check, or every enemy.
+        Which ones are checks is as the game being read has it, in its own tables. With no game read, it goes by
+        the Seed panel's Pottery and Enemy Drops.
         """
-        counted = {kind for kind, option in COUNTED.items() if self.settings[option]}
-        return [drop for drop in DROPS.get(tile, ()) if drop.kind in counted and drop.name not in self.collected]
+        if self._game_drops is not None:
+            tables = self._game_drops
+
+            def is_check(drop: Drop) -> bool:
+                return bool(int.from_bytes(tables[drop.kind][drop.room * 2 : drop.room * 2 + 2], "little") & drop.mask)
+        else:
+
+            def is_check(drop: Drop) -> bool:
+                return self.settings[COUNTED[drop.kind]] in drop.modes
+
+        return [drop for drop in DROPS.get(tile, ()) if is_check(drop) and drop.name not in self.collected]
+
+    def drop_checks_read(self, tables: Mapping[str, bytes]) -> None:
+        """The game's tables of which pots and which enemies the seed made checks of, as the auto-tracker read them
+        from its ROM: by name in seed_map.DROP_CHECK_READS. They are kept for as long as that game is read."""
+        self._set_game_drops(dict(tables))
+
+    def _set_game_drops(self, tables: dict[str, bytes] | None) -> None:
+        self._game_drops = tables
+        # The Seed panel's Pottery and Enemy Drops are not what the counts go by while a game's tables are
+        for name in COUNTED.values():
+            self.panels.controls[name].setEnabled(tables is None)
+        for page in self.pages.values():
+            page.scene.update()
 
     def set_collected(self, check: str, collected: bool) -> None:
         """A check was clicked on the map to collect it, or right clicked to take that back."""
@@ -1046,14 +1115,13 @@ class MainWindow(QMainWindow):
     def set_title(self, text: str) -> None:
         self.setWindowTitle(text)
 
-    def set_devices(self, uris: list[str]) -> None:
-        self.devices_menu.clear()
-        if not uris:
-            self.devices_menu.addAction("No Devices...").setEnabled(False)
-        for uri in uris:
-            action = self.devices_menu.addAction(uri)
-            action.setObjectName(uri)
-            action.triggered.connect(self._device_picked)
+    def set_devices(self, uris: list[str], current: str | None) -> None:
+        self.device_list.clear()
+        self.device_list.addItems(uris)
+        # None of them, if the one in use is no longer listed
+        self.device_list.setCurrentIndex(self.device_list.findText(current or ""))
+        self.device_list.setPlaceholderText("" if uris else "No Devices")
+        self._show_tracking()
 
     def race_rom_warning(self) -> None:
         box = QMessageBox(self)
@@ -1074,11 +1142,16 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(0, self._force_tracking)
 
     def highlight_dungeon(self, name: str | None) -> None:
-        for dungeon, page in self.pages.items():
-            self.tabs.setTabIcon(self.tabs.indexOf(page), self._tab_arrow if dungeon == name else self._no_tab_arrow)
+        # The auto-tracker says so on every reading in a dungeon
+        if name != self._arrow_on:
+            self._arrow_on = name
+            self._show_tab_arrow()
+
+    def _show_tab_arrow(self) -> None:
+        self.tab_bar.set_icons(TAB_ARROW, [self._tab_arrow if dungeon == self._arrow_on else self._no_tab_arrow for dungeon in self.pages])
 
     def select_dungeon(self, name: str) -> None:
-        self.tabs.setCurrentWidget(self.pages[name])
+        self.tab_bar.set_current(list(self.pages).index(name))
 
     # ---------------------------------------------------------------------- SNI
 
@@ -1093,6 +1166,7 @@ class MainWindow(QMainWindow):
             self._pump.timeout.connect(self._pump_asyncio)
             self._pump.start()
         self.sni_task = self.loop.create_task(sni_probe(self, self.args, forced_autotrack=forced, device=device))
+        self.lost = False
 
     def stop_tracking(self) -> None:
         if self.sni_task is not None:
@@ -1100,6 +1174,7 @@ class MainWindow(QMainWindow):
             self.sni_task = None
             self.connected = False
             self.setWindowTitle(f"{TITLE} - Auto-tracking disabled")
+        self._show_tracking()
 
     def _pump_asyncio(self):
         """Run pending asyncio callbacks once, from the Qt timer."""
@@ -1112,6 +1187,7 @@ class MainWindow(QMainWindow):
         if self.sni_task is not None and self.sni_task.done() and not self.sni_task.cancelled():
             error = self.sni_task.exception()
             self.sni_task = None
+            self._show_tracking()
             if error is not None:
                 print(f"Auto-tracking stopped: {error!r}")
                 self.setWindowTitle(f"{TITLE} - Auto-tracking stopped (is SNI running?)")

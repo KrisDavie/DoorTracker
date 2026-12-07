@@ -1,9 +1,21 @@
 """Options kept between launches."""
 
+import asyncio
+
 import pytest
+import yaml
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QMessageBox
 
 import DoorsTracker
+import sni_tracker
+from gui.Doors import seed_settings
+from gui.Doors.graph_model import DoorState
+from gui.Doors.logic import ZELDA_DELIVERED
+from gui.Doors.rooms import DOORS
+from gui.qt.settings_panel import OPTIONS
+from support import grow
 
 TAB = "Turtle_Rock"
 
@@ -41,15 +53,190 @@ def test_a_slider_value_outside_its_range_is_brought_into_it(open_window, tmp_pa
     assert {(page.model.spacing, page.model.leaf_pull) for page in window.pages.values()} == {(200.0, 1.0)}
 
 
+def shown(option, control):
+    """The setting's value a control shows."""
+    if option.choices:
+        return control.currentData()
+    if option.slider:
+        return control.value() / option.slider[2]
+    return control.isChecked()
+
+
+def test_every_control_of_the_panels_changes_its_setting_and_shows_one_changed_elsewhere(window):
+    for name, option in OPTIONS.items():
+        control, before = window.panels.controls[name], window.settings[name]
+        assert shown(option, control) == before, name
+        if option.choices:
+            control.setCurrentIndex((control.currentIndex() + 1) % control.count())
+        elif option.slider:
+            low, high, _steps = option.slider
+            control.setValue(high if control.value() == low else low)
+        else:
+            control.click()
+        assert window.settings[name] == shown(option, control) != before, name
+        window.set_option(name, before)
+        assert shown(option, control) == before, name
+
+
+def test_a_panels_tab_opens_it_and_closes_the_one_that_was_open(window):
+    panels = window.panels
+
+    def opened():
+        return [name for name, body in panels.bodies.items() if not body.isHidden()]
+
+    assert opened() == []
+    for name, tab in panels.tabs.items():
+        tab.click()
+        assert opened() == [name]
+    tab.click()
+    assert opened() == []
+
+
+def test_only_a_standard_seed_has_zelda_to_deliver(window):
+    # The throne room's tapestry is closed in a standard seed until Zelda is delivered
+    window.select_dungeon("Hyrule_Castle")
+    page = window.current_page()
+    model, behind = page.model, "Hyrule Castle Throne Room N"
+    model.add_tile(DOORS[behind].tile, has_been_lit=True)
+    model.add_lobby_door("Hyrule Castle Throne Room South Stairs", "Hyrule_Castle")
+    model.update()
+    # Her cell in the items panel, with what else has been done
+    delivered = next(label for slot, label in page.items_panel.slots if slot.items == (ZELDA_DELIVERED,))
+
+    assert window.settings["mode"] == "open" and model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
+    window.set_option("mode", "standard")
+    assert model.door_state(behind) is DoorState.BLOCKED and not delivered.isHidden()
+    # That she has been is not a setting: it is kept as what is held is
+    QTest.mouseClick(delivered, Qt.MouseButton.LeftButton)
+    assert model.door_state(behind) is DoorState.OPEN and ZELDA_DELIVERED in window.tracker_data()["items"]
+    QTest.mouseClick(delivered, Qt.MouseButton.RightButton)
+    assert model.door_state(behind) is DoorState.BLOCKED
+    window.set_option("mode", "inverted")
+    assert model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
+
+
+def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them(window):
+    def seed():
+        return {name: window.settings[name] for name in seed_settings.DEFAULTS}
+
+    mine = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard", "item_functionality": "hard"}
+    for name, value in mine.items():
+        window.set_option(name, value)
+    saved = window.tracker_data()
+    assert saved["seed"] == mine
+
+    # A map saved with other settings brings them, and one from before they were saved leaves them as they are
+    other = seed_settings.DEFAULTS | {"enemy_shuffle": True}
+    window.load_data({name: {} for name in window.pages} | {"seed": other})
+    assert seed() == other
+    window.load_data({name: {} for name in window.pages})
+    assert seed() == other
+    window.load_data(saved)
+    assert seed() == mine
+    # The Seed panel shows what a map brought
+    assert window.panels.controls["mode"].currentData() == "standard"
+    # A new map keeps them
+    window.new_map()
+    assert window.tracker_data()["seed"] == mine
+
+
+def test_a_map_that_cannot_be_loaded_leaves_the_one_on_screen_and_its_settings(window, tmp_path, monkeypatch):
+    # A map with something of everything a file holds
+    grow(window.pages[TAB].model, 3)
+    window.seed_hash = "aaaaaaaaaa"
+    window.set_collected("Turtle Rock - Compass Chest", True)
+    window.set_held(frozenset({"Hammer"}), {"Turtle Rock": 1})
+    map_before, settings_before = window.tracker_data(), dict(window.settings)
+
+    def another(**parts):
+        seed = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard"}
+        return {name: {} for name in window.pages} | {"seed_hash": "bbbbbbbbbb", "collected": [], "items": ["Bow"], "seed": seed} | parts
+
+    # Its last tab cannot be read, after the others have been shown
+    with pytest.raises(AttributeError):
+        window.load_data(another(**{list(window.pages)[-1]: {"tiles": "garbage"}}))
+    assert (window.tracker_data(), window.settings) == (map_before, settings_before)
+    # One of its settings has a value the setting cannot have. Opened as a file, that is said
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    file = tmp_path / "bad.yaml"
+    file.write_text(yaml.dump(another(seed={"pottery_mode": "some"})))
+    assert window.load_file(str(file)) is False and len(warnings) == 1
+    assert (window.tracker_data(), window.settings) == (map_before, settings_before)
+
+
+def test_a_map_from_before_the_seeds_settings_were_saved_has_them_out_of_its_items(window):
+    # Older versions kept a swordless seed, and a seed's swamp being where it was, among the items held
+    held = {"items": ["Hammer", "swordless", "swamp in place"], "small_keys": {}}
+    window.load_data({name: {} for name in window.pages} | held)
+    assert window.tracker_data()["items"] == ["Hammer"] and window.settings["swordless"]
+
+
+@pytest.fixture
+def runs(window, monkeypatch):
+    """The device each run of the auto-tracker was asked for. A run waits for ever, as one with no SNI to reach does."""
+    asked = []
+
+    async def wait():
+        await asyncio.Event().wait()
+
+    def probe(ui, args, forced_autotrack=False, device=None):
+        asked.append(device)
+        return wait()
+
+    monkeypatch.setattr(sni_tracker, "sni_probe", probe)
+    yield asked
+    window.stop_tracking()
+    window._pump_asyncio()  # the runs that were stopped end
+
+
+def test_the_auto_tracking_box_turns_tracking_on_and_off_and_shows_whether_it_is_on(window, runs):
+    box = window.panels.boxes["tracking"]
+    assert not box.isChecked()
+    box.click()
+    assert runs == [None] and window.sni_task is not None
+    box.click()
+    assert window.sni_task is None
+    # Tracking started or stopped by anything else shows in the box
+    window.start_tracking()
+    assert box.isChecked()
+    window.stop_tracking()
+    assert not box.isChecked()
+
+
+def test_the_device_list_shows_the_one_in_use_and_picking_another_tracks_that_one(window, runs):
+    devices, refresh = window.panels.dropdowns["device"], window.panels.buttons["refresh_devices"]
+    # With tracking off there is no list to pick from or to refresh
+    assert not devices.isEnabled() and not refresh.isEnabled()
+    window.start_tracking()
+    assert not devices.isEnabled() and refresh.isEnabled()
+    # Filling the list picks nothing
+    window.set_devices(["fake://snes", "fake://other"], "fake://other")
+    assert devices.currentText() == "fake://other" and devices.isEnabled() and runs == [None]
+    QTest.keyClick(devices, Qt.Key.Key_Up)
+    assert runs == [None, "fake://snes"]
+    # The refresh button has the tracker list them again
+    refresh.click()
+    assert window.devices_wanted
+    window.stop_tracking()
+    assert not devices.isEnabled() and not refresh.isEnabled()
+
+
 def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path):
     file = tmp_path / "settings.yaml"
+    changed = {
+        "follow_player": True,
+        "auto_join": False,
+        "split_rooms": False,
+        "spacing": 90.0,
+        "dead_end_pull": 1.5,
+        "repulsion": "circles",
+        "pottery_mode": "nonempty",
+    }
     first = open_window(file)
     first.select_dungeon(TAB)
-    first.boxes["follow_player"].click()
-    first.boxes["auto_join"].click()
-    first.sliders["spacing"].setValue(90)
-    first.sliders["dead_end_pull"].setValue(15)
-    first.set_option("split_rooms", False)
+    for name, value in changed.items():
+        first.set_option(name, value)
     first.resize(first.width(), 600)
     first.close()
 
@@ -57,9 +244,8 @@ def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path
     # Only the height: the test screen is narrower than the window can be, and Qt fits a restored window to the screen
     assert second.height() == 600
     assert second.current_dungeon() == TAB
-    assert second.settings["split_rooms"] is False
-    assert second.boxes["follow_player"].isChecked() and not second.boxes["auto_join"].isChecked()
-    assert (second.sliders["spacing"].value(), second.sliders["dead_end_pull"].value()) == (90, 15)
-    # The toolbar's settings are the same in every tab
+    assert {name: second.settings[name] for name in changed} == changed
+    # Its panels show them, and they are the same in every tab
+    assert {name: shown(OPTIONS[name], second.panels.controls[name]) for name in changed} == changed
     models = [page.model for page in second.pages.values()]
-    assert {(model.auto_join, model.spacing, model.leaf_pull) for model in models} == {(False, 90.0, 1.5)}
+    assert {(model.auto_join, model.spacing, model.leaf_pull, model.repulsion) for model in models} == {(False, 90.0, 1.5, "circles")}

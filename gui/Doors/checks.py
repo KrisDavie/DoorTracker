@@ -18,12 +18,15 @@ from types import SimpleNamespace
 from typing import NamedTuple, TypedDict
 
 from data.new_location_data import underworld_items
+from gui.Doors.randomizer import dungeon_regions
+from gui.Doors.seed_settings import POTTERY
 from gui.Doors.rooms import SUPERTILES, room_of, tile_of
 
-# After gui.Doors.rooms, which goes by gui.Doors.randomizer: that makes these importable
+# After gui.Doors.randomizer, which makes these importable
 from ALttPDoorRandomizer import PotShuffle  # noqa: E402
-from ALttPDoorRandomizer.BaseClasses import PotFlags, PotItem  # noqa: E402
+from ALttPDoorRandomizer.BaseClasses import PotFlags, PotItem, RegionType  # noqa: E402
 from ALttPDoorRandomizer.MultiClient import location_table_boss, location_table_uw  # noqa: E402
+from ALttPDoorRandomizer.Regions import valid_pot_location  # noqa: E402
 from ALttPDoorRandomizer.source.dungeon.EnemyList import SpriteType, enemy_names, init_enemy_stats, valid_drop_location  # noqa: E402
 from ALttPDoorRandomizer.source.rom.DataTables import get_uw_enemy_table  # noqa: E402
 
@@ -76,8 +79,8 @@ def key_drops() -> dict[str, Check]:
 
 
 class Drop(NamedTuple):
-    """A pot, or an enemy, that a seed makes a check of when every one is. It is collected like a check, by its
-    name, but is counted on its room and not drawn."""
+    """A pot, or an enemy, that some seeds make a check of. It is collected like a check, by its name, but is
+    counted on its room and not drawn."""
 
     name: str  # as the randomizer's client names the check
     kind: str  # "pot" or "enemy": the table its bit is in, as in a check's flags
@@ -86,27 +89,38 @@ class Drop(NamedTuple):
     x: int  # in the supertile, 0..512
     y: int
     what: str  # what it is, as the randomizer names it: an enemy's kind, or "Pot" or "Large Block"
+    # The values of Pottery, or of Enemy Drops, that make it a check. Empty for a pot over a switch, which is a check
+    # only with pots shuffled as well: the tracker has no setting for that, so only a game's own table says so
+    modes: frozenset[str]
 
 
 def drops() -> dict[tuple[int, int], list[Drop]]:
-    """The pots and the enemies in a dungeon that are checks in a seed with Pottery set to Dungeon Pots, or Enemy
-    Drops to Underworld Enemies: by supertile. Not the ones with a key, which are checks of their own. Each has
-    its name and its bit as the randomizer's client works them out, in init_lookups."""
+    """The pots and the enemies that a value of Pottery or of Enemy Drops makes checks of: by supertile. Not the
+    ones with a key, which are checks of their own. Each has its name and its bit as the randomizer's client works
+    them out, in init_lookups."""
     found: dict[tuple[int, int], list[Drop]] = {}
 
-    def add(name: str, kind: str, room: int, place: int, x: int, y: int, what: str) -> None:
+    def add(name: str, kind: str, room: int, place: int, x: int, y: int, what: str, modes: frozenset[str]) -> None:
         tile = tile_of(room)
         if tile in SUPERTILES:
-            found.setdefault(tile, []).append(Drop(name, kind, room, 0x8000 >> place, x, y, what))
+            found.setdefault(tile, []).append(Drop(name, kind, room, 0x8000 >> place, x, y, what, modes))
 
+    in_dungeons = {region.name for region in dungeon_regions()}
+
+    def region(name: str, _player: int) -> SimpleNamespace:
+        return SimpleNamespace(type=RegionType.Dungeon if name in in_dungeons else RegionType.Cave)
+
+    # The randomizer's own test of a pot, asked of a seed with each value of Pottery
+    seeds = {value: SimpleNamespace(pottery={1: value}, get_region=region) for value, _label in POTTERY}
     for room, pots in PotShuffle.vanilla_pots.items():
         for place, pot in enumerate(pots):
-            # As create_pot_location in Regions.py has it. A pot over a switch is a check only with pots shuffled
-            # too, which is not known here: it is left out, so a room's count can reach none
-            if pot.item not in (PotItem.Key, PotItem.Hole, PotItem.Switch):
+            # As create_pot_location in Regions.py has it
+            if pot.item not in (PotItem.Key, PotItem.Hole):
                 what = "Large Block" if pot.flags & PotFlags.Block else "Pot"
-                add(f"{pot.room} {what if what == 'Large Block' else f'Pot #{place + 1}'}", "pot", room, place, *pot_place(pot), what)
-    # The randomizer's own test of an enemy, asked of a seed with every enemy's drop shuffled
+                name = f"{pot.room} {what if what == 'Large Block' else f'Pot #{place + 1}'}"
+                modes = frozenset(value for value, seed in seeds.items() if valid_pot_location(pot, set(), seed, 1))
+                add(name, "pot", room, place, *pot_place(pot), what, frozenset() if pot.item == PotItem.Switch else modes)
+    # And of an enemy, asked of a seed with every enemy's drop shuffled
     seed = SimpleNamespace(dropshuffle={1: "underworld"}, data_tables={1: SimpleNamespace(enemy_stats=init_enemy_stats())})
     for room, sprites in get_uw_enemy_table().room_map.items():
         place = 0
@@ -115,7 +129,7 @@ def drops() -> dict[tuple[int, int], list[Drop]]:
             if sprite.sub_type != SpriteType.Overlord:
                 if valid_drop_location(sprite, index, seed, 1):
                     name = f"{sprite.region} Enemy #{index + 1}"
-                    add(name, "enemy", room, place, *sprite_place(sprite), enemy_names[sprite.kind])
+                    add(name, "enemy", room, place, *sprite_place(sprite), enemy_names[sprite.kind], frozenset({"underworld"}))
                 place += 1
     return found
 

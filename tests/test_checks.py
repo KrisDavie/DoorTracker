@@ -1,17 +1,24 @@
 """Checks drawn on the cards."""
 
+from types import SimpleNamespace
+
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 
 from data.doors_data import regions_to_doors
 from data.doors_sprite_data import REACHABLE
-from gui.Doors.checks import checks
+from gui.Doors.checks import DROPS, checks
 from gui.Doors.graph_model import CHECKS_BY_TILE, CheckState, DoorState
-from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, NO_SWORDS, ORANGE, READABLE, SWORD, holds, items_held, with_hearts
-from gui.Doors.rooms import DOORS, SPLIT, Node
+from gui.Doors import seed_settings
+from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, ORANGE, READABLE, holds, items_held, with_hearts
+from gui.Doors.rooms import DOORS, SPLIT, SUPERTILES, Node, tile_of
 from gui.Doors.rules import check_regions, check_rules, passage_rules, seeded_rules
 from gui.qt.style import BLOCKED, DOOR_OPEN
 from support import At, model_leading_to, new_model
+
+# After the tracker's own modules, which make the randomizer importable
+from ALttPDoorRandomizer import MultiClient, PotShuffle  # noqa: E402
+from ALttPDoorRandomizer.BaseClasses import PotFlags, PotItem  # noqa: E402
 
 
 def test_every_check_is_drawn_on_exactly_one_part_of_its_supertile():
@@ -51,11 +58,14 @@ def test_items_are_read_from_the_save_data():
     equipment = {0x34B: 1, 0x354: 2, 0x359: 0xFF, 0x35A: 2, 0x38C: 0x40, 0x35D: 3, 0x370: 10, 0x36C: 0x28, 0x366: 0x18}
     for address, value in equipment.items():
         save[address - ITEMS_AT] = value
-    held = {"Hammer", "Power Glove", "Titans Mitts", "swordless", "Blue Shield", "Red Shield", "Red Boomerang", "Bottle", "Bombs"}
+    held = {"Hammer", "Power Glove", "Titans Mitts", "Blue Shield", "Red Shield", "Red Boomerang", "Bottle", "Bombs"}
     assert items_held(bytes(save)) == held | {"Big Key (Thieves Town)", "Big Key (Turtle Rock)"} | set(HEARTS[:5])
-    # The game's progress, at what it is once Zelda is in the sanctuary
+    # The sword byte is one of the seed's settings. Zelda still to deliver is a standard seed
+    assert seed_settings.read(bytes(save)) == {"swordless": True, "mode": "standard"}
+    # The game's progress, at what it is once Zelda is in the sanctuary: the mode can no longer be told
     save[0x3C5 - ITEMS_AT] = 2
     assert "Zelda Delivered" in items_held(bytes(save))
+    assert seed_settings.read(bytes(save)) == {"swordless": True}
 
 
 def test_a_check_is_blocked_until_the_item_its_rule_names_is_held():
@@ -267,15 +277,28 @@ def test_the_way_past_ganons_towers_middle_boss_takes_the_cape_when_it_is_trinex
 
 
 def test_a_swordless_seed_takes_its_own_rules():
-    save = bytearray(ITEMS_LENGTH)
-    assert not holds(passage_rules["Tower Altar NW"], items_held(bytes(save)))
-    assert not holds(check_rules["Ice Palace - Freezor Chest"], items_held(bytes(save)) | {"Bombos"})
-    save[SWORD - ITEMS_AT] = NO_SWORDS
-    assert holds(passage_rules["Tower Altar NW"], items_held(bytes(save)))
-    assert holds(check_rules["Ice Palace - Freezor Chest"], items_held(bytes(save)) | {"Bombos"})
+    usual = seed_settings.facts(seed_settings.DEFAULTS)
+    swordless = seed_settings.facts(seed_settings.DEFAULTS | {"swordless": True})
+    assert not holds(passage_rules["Tower Altar NW"], usual)
+    assert not holds(check_rules["Ice Palace - Freezor Chest"], usual | {"Bombos"})
+    assert holds(passage_rules["Tower Altar NW"], swordless)
+    assert holds(check_rules["Ice Palace - Freezor Chest"], swordless | {"Bombos"})
     # Its rule for a door the seed has made a trap door is in place of the usual one too
-    assert holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], items_held(bytes(save)) | {"Bombos"})
-    assert not holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], frozenset({"Bombos"}))
+    assert holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], swordless | {"Bombos"})
+    assert not holds(seeded_rules["Ice Lobby SE"]["trapped", "Ice Lobby SE"], usual | {"Bombos"})
+
+
+def test_the_seeds_settings_reach_a_model_as_what_its_rules_ask_for():
+    # The freezor chest's room, entered by its own door: Bombos melts the freezor in a swordless seed alone
+    name = "Ice Palace - Freezor Chest"
+    model = model_leading_to(name, "Ice_Palace")
+    model.set_items(frozenset({"Bombos"}))
+    assert model.check_state(name) is CheckState.BLOCKED
+    model.settings["swordless"] = True
+    model.update()
+    assert model.check_state(name) is CheckState.OPEN
+    # What is held is still only what the player holds
+    assert model.items == {"Bombos"}
 
 
 def test_the_chests_past_the_gap_in_the_dms_room_take_the_hookshot():
@@ -315,10 +338,11 @@ def test_the_throne_rooms_tapestry_is_closed_in_a_standard_seed_until_zelda_can_
     model.add_tile(DOORS[behind].tile, has_been_lit=True)
     model.add_lobby_door("Hyrule Castle Throne Room South Stairs", "Hyrule_Castle")
     model.update()
-    # No game has been read: the seed is not taken as standard
+    # In a seed that is not standard Zelda counts as delivered
     assert model.door_state(behind) is DoorState.OPEN
-    # A standard seed's game, before Zelda is delivered
-    model.set_items(frozenset())
+    # A standard seed, before she is
+    model.settings["mode"] = "standard"
+    model.update()
     assert model.door_state(behind) is DoorState.BLOCKED
     # A way to her cell, and then the big key that opens it
     model.add_tile(checks["Hyrule Castle - Zelda's Chest"]["tile"], has_been_lit=True)
@@ -376,13 +400,9 @@ def test_a_check_past_a_passage_is_blocked_until_the_item_for_the_passage_is_hel
     assert model.check_state(name) is CheckState.BLOCKED
     model.set_items(frozenset({"Fighter Sword", "Flippers"}))
     assert model.check_state(name) is CheckState.BLOCKED
-    # The moat has water once the dam's lever is pulled
+    # The moat has water once the dam's lever is pulled. That is all it takes: the randomizer also asks for the
+    # mirror where the water would be gone again by the time the player walked in, which the game's own mark says
     model.set_items(frozenset({"Fighter Sword", "Flippers", "Open Floodgate"}))
-    assert model.check_state(name) is CheckState.OPEN
-    # In a seed with the dam and the way in to the palace where they were, the randomizer asks for the mirror too
-    model.set_items(frozenset({"Fighter Sword", "Flippers", "Open Floodgate", "swamp in place"}))
-    assert model.check_state(name) is CheckState.BLOCKED
-    model.set_items(frozenset({"Fighter Sword", "Flippers", "Open Floodgate", "swamp in place", "Magic Mirror"}))
     assert model.check_state(name) is CheckState.OPEN
 
 
@@ -464,6 +484,59 @@ def test_blind_in_thieves_town_is_only_there_once_the_maiden_is_unmasked():
     model.update()
     model.set_items(with_the_key | {"Bombs"})
     assert model.check_state(name) is CheckState.BLOCKED
+
+
+def test_without_bosses_shuffled_a_boss_room_has_its_own_boss_until_another_is_picked():
+    name = "Thieves' Town - Boss"
+    tile = checks[name]["tile"]
+    model = new_model("Thieves_Town", boss_shuffle=False)
+    model.add_tile(tile, has_been_lit=True)
+    model.add_lobby_door(next(door for door in regions_to_doors["Thieves Boss"] if door in DOORS), "Thieves Town")
+    model.update()
+    model.set_items(frozenset({"Hammer"}))
+    # Blind, who is only there once the maiden is unmasked
+    assert model.boss_of(tile) == "Blind" and model.check_state(name) is CheckState.BLOCKED
+    model.set_boss(tile, "Moldorm")
+    assert model.boss_of(tile) == "Moldorm" and model.check_state(name) is CheckState.OPEN
+    # With bosses shuffled the room's boss is not known until it is picked
+    model.set_boss(tile, None)
+    model.settings["boss_shuffle"] = True
+    model.update()
+    assert model.boss_of(tile) is None and model.check_state(name) is CheckState.OPEN
+
+
+def test_each_value_of_pottery_makes_checks_of_the_pots_the_randomizer_says():
+    def named(wanted):
+        """The randomizer's pots in the tracker's rooms that are wanted, by its name for each as a check."""
+        return {
+            f"{pot.room} {'Large Block' if pot.flags & PotFlags.Block else f'Pot #{place + 1}'}"
+            for room, in_room in PotShuffle.vanilla_pots.items()
+            if tile_of(room) in SUPERTILES
+            for place, pot in enumerate(in_room)
+            if wanted(pot)
+        }
+
+    def plain(pot):
+        return pot.item not in (PotItem.Key, PotItem.Hole, PotItem.Switch)
+
+    pots = [drop for drops in DROPS.values() for drop in drops if drop.kind == "pot"]
+    by_value = {value: {pot.name for pot in pots if value in pot.modes} for value, _label in seed_settings.POTTERY}
+    # None of these makes a check of a dungeon pot without a key, and the tracker has no caves
+    assert by_value["none"] == by_value["keys"] == by_value["cave"] == by_value["cavekeys"] == set()
+    assert by_value["dungeon"] == by_value["lottery"] == named(plain)
+    # Nonempty: the pots that hold something in the original game
+    assert by_value["nonempty"] == named(lambda pot: plain(pot) and pot.item != PotItem.Nothing)
+    # A pot over a switch is a check only with pots shuffled as well: no value of Pottery alone makes it one
+    assert {pot.name for pot in pots if not pot.modes} == named(lambda pot: pot.item == PotItem.Switch)
+    assert {enemy.modes for drops in DROPS.values() for enemy in drops if enemy.kind == "enemy"} == {frozenset({"underworld"})}
+
+
+def test_each_pots_and_enemys_bit_is_the_one_the_randomizers_client_reads():
+    MultiClient.init_lookups(SimpleNamespace())
+    theirs = {"pot": MultiClient.location_table_pot_items, "enemy": MultiClient.location_table_sprite_items}
+    for drops in DROPS.values():
+        for drop in drops:
+            assert theirs[drop.kind][drop.name] == (2 * drop.room, drop.mask), drop.name
 
 
 def test_a_check_the_map_does_not_lead_to_that_takes_an_item_not_held_is_both():
