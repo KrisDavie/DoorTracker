@@ -2,8 +2,9 @@
 
 import argparse
 import asyncio
+import inspect
 import math
-from collections.abc import Container, Mapping
+from collections.abc import Awaitable, Container, Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -170,8 +171,9 @@ class TrackerUI(Protocol):
 
     def race_rom_warning(self) -> None: ...
 
-    # Told the game's seed at each reading, before anything read from that game: False to stop tracking
-    def seed_seen(self, seed_hash: str) -> bool: ...
+    # Told the game's seed at each reading, before anything read from that game: False to stop tracking. The web
+    # page's is a coroutine, as it cannot block on a question
+    def seed_seen(self, seed_hash: str) -> bool | Awaitable[bool]: ...
 
     def checks_read(self, memory: Mapping[str, bytes]) -> None: ...  # by name in check_addresses
 
@@ -342,7 +344,10 @@ async def _sni_session(ui: TrackerUI, args: argparse.Namespace, channel, forced_
                     game.seed = seed_map.decode(memory)
 
             # Before the race check, so a race seed gets its own map even though it is not tracked
-            if not ui.seed_seen(data["seed_hash"]):
+            keep_tracking = ui.seed_seen(data["seed_hash"])
+            if inspect.isawaitable(keep_tracking):
+                keep_tracking = await keep_tracking
+            if not keep_tracking:
                 ui.set_title("Janker Door Tracker -Auto-tracking stopped: disconnected to leave the map as it is")
                 break
 

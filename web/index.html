@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Janker Door Tracker</title>
+<style>
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: #23262c; color: #e4e7ec; font: 13px system-ui, sans-serif; }
+  header, nav { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 6px; align-items: center; }
+  button { background: #363b44; color: inherit; border: 1px solid #4b515c; border-radius: 3px; padding: 3px 9px; font: inherit; cursor: pointer; }
+  button:hover { background: #454b56; }
+  button.on { background: #e4e7ec; color: #111; }
+  button.player::before { content: "▶ "; }
+  #status { margin-left: auto; color: #aab0ba; }
+  #area { flex: 1; min-height: 0; position: relative; }
+  canvas { position: absolute; width: 100%; height: 100%; touch-action: none; }
+  #hover { position: absolute; left: 6px; bottom: 6px; background: #000a; padding: 2px 6px; pointer-events: none; }
+  #hover:empty { display: none; }
+  dialog { background: #2d3139; color: inherit; border: 1px solid #5b626e; border-radius: 5px; max-width: 480px; }
+  dialog::backdrop { background: #0008; }
+  dialog h3 { margin: 0 0 8px; }
+  dialog p { white-space: pre-line; }
+  dialog div { display: flex; gap: 6px; flex-wrap: wrap; }
+  #picker { max-width: 80vw; }
+  #picker div { max-height: 70vh; overflow: auto; margin-bottom: 8px; }
+  #picker img { width: 96px; height: 96px; cursor: pointer; }
+</style>
+</head>
+<body>
+<header>
+  <button id="new">New</button>
+  <button id="open">Open</button>
+  <button id="save">Save</button>
+  <button id="fit">Fit</button>
+  <button id="relayout">Re-layout</button>
+  <button id="simulate">Simulate</button>
+  <button id="tracking">Auto-tracking</button>
+  <span id="status">Loading...</span>
+</header>
+<nav id="tabs"></nav>
+<div id="area"><canvas id="map"></canvas><span id="hover"></span></div>
+<dialog id="question"><h3></h3><p></p><div></div></dialog>
+<dialog id="picker"><h3>Add supertile</h3><div></div><button>Cancel</button></dialog>
+<input id="file" type="file" hidden>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.29.3/full/pyodide.js"></script>
+<script src="page.js"></script>
+</body>
+</html>
