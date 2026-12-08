@@ -17,14 +17,16 @@ def app():
 
 @pytest.fixture
 def open_window(app):
-    """Opens the tracker's main window, not connected to SNI. It keeps no files unless given a settings file."""
+    """Opens the tracker's main window, not connected to SNI. It keeps its files in the folder given, or in memory."""
     import DoorsTracker
+    from gui.files import FileStorage
+    from support import MemoryStorage
 
     opened = []
 
-    def open_window(settings_file=None, size="medium"):
+    def open_window(folder=None, size="medium"):
         args = argparse.Namespace(tracker_file=None, size=size, port=8191, debug=False, no_autotrack=True, no_gl=True)
-        window = DoorsTracker.MainWindow(args, settings_file)
+        window = DoorsTracker.MainWindow(args, FileStorage(folder) if folder else MemoryStorage())
         window.show()
         app.processEvents()
         opened.append(window)
@@ -41,3 +43,11 @@ def open_window(app):
 @pytest.fixture
 def window(open_window):
     return open_window()
+
+
+@pytest.fixture
+def tracker():
+    """The tracker with no window."""
+    from support import new_tracker
+
+    return new_tracker()

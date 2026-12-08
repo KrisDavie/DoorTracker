@@ -1,4 +1,4 @@
-"""Writing the tracker's files."""
+"""The tracker's files on disk."""
 
 import os
 from pathlib import Path
@@ -14,3 +14,22 @@ def write_text(path: Path, text: str) -> None:
     except OSError:
         temporary.unlink(missing_ok=True)
         raise
+
+
+class FileStorage:
+    """A folder of text files: the Storage of gui/Doors/tracker.py that the desktop window uses."""
+
+    def __init__(self, folder: Path):
+        self.folder = folder
+
+    def exists(self, name: str) -> bool:
+        return (self.folder / name).exists()
+
+    def read(self, name: str) -> str:
+        return (self.folder / name).read_text()
+
+    def write(self, name: str, text: str) -> None:
+        write_text(self.folder / name, text)
+
+    def location(self, name: str) -> str:
+        return str(self.folder / name)

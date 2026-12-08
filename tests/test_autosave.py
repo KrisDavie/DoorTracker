@@ -1,318 +1,308 @@
-"""The map kept between launches."""
+"""The map kept between launches, and which map is shown for a seed."""
+
+import asyncio
 
 import pytest
 import yaml
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QMessageBox
 
-import DoorsTracker
+from gui.Doors import tracker as tracker_module
 from gui.Doors.logic import STARTING_ITEMS
-from support import grow, positions
+from gui.Doors.tracker import CANCEL, DISCONNECT, DRIFT_SAVE_DELAY, KEEP_MAP, LATEST, NEW_MAP, SAVE_DELAY, USE_SAVED, autosave_name
+from support import MemoryStorage, grow, new_tracker, positions
 
 TAB = "Turtle_Rock"
+SEED_A, SEED_B = "aaaaaaaaaa", "bbbbbbbbbb"
 
 
-def links(window):
-    return [(x.door, x.linked_door) for x in window.pages[TAB].model.door_links]
+def launch(storage=None, answers=()):
+    tracker = new_tracker(storage, answers)
+    tracker.start_autosave()
+    return tracker
 
 
-@pytest.fixture
-def warnings(monkeypatch):
-    """Titles of the warnings shown, in place of the dialogs."""
-    shown = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args[1]))
-    return shown
+def add_rooms(tracker, rooms):
+    grow(tracker.maps[TAB].model, rooms)
+    tracker.maps[TAB].changed()
 
 
-def autosave_of_a_map(window, folder):
-    """Text of an autosave of a small map, made by this window."""
-    window.start_autosave(folder, restore=True)
-    grow(window.pages[TAB].model, 3)
-    window.close()
-    return (folder / "autosave.yaml").read_text()
+def links(tracker):
+    return [(x.door, x.linked_door) for x in tracker.maps[TAB].model.door_links]
+
+
+def links_saved(storage, seed):
+    return len(yaml.safe_load(storage[autosave_name(seed)])[TAB]["door_links"])
+
+
+def see_seed(tracker, seed):
+    return asyncio.run(tracker.seed_seen(seed))
 
 
 def test_a_change_is_saved_and_the_next_window_gets_the_map_back(open_window, tmp_path, monkeypatch):
-    monkeypatch.setattr(DoorsTracker, "SAVE_DELAY", 0)
-    first = open_window()
-    first.start_autosave(tmp_path, restore=True)
-    first.seed_seen("0102030405")
-    page = first.pages[TAB]
-    grow(page.model, 3)
-    page.model.toggle_expanded(page.model.nodes()[0])
-    first.progress.collected = {"Eastern Palace - Compass Chest"}
-    page.rebuild()
+    monkeypatch.setattr(tracker_module, "SAVE_DELAY", 0)
+    first = open_window(tmp_path)
+    first.select_dungeon(TAB)
+    first.tracker.start_autosave()
+    see_seed(first.tracker, "0102030405")
+    dungeon = first.tracker.maps[TAB]
+    add_rooms(first.tracker, 3)
+    dungeon.toggle_expanded(dungeon.model.nodes()[0])
+    first.tracker.set_collected("Eastern Palace - Compass Chest", True)
+    held = STARTING_ITEMS | {"Hammer", "Big Key (Turtle Rock)"}
+    first.tracker.set_held(held, {"Turtle_Rock": 2})
+    first.pages[TAB].view.set_camera(120, -40, 0.5)
     QTest.qWait(50)
 
     # Saved by the change, before the window closes
     saved = yaml.safe_load((tmp_path / "autosave-0102030405.yaml").read_text())
     assert len(saved[TAB]["door_links"]) == 3
 
-    second = open_window()
-    second.start_autosave(tmp_path, restore=True)
-    model = second.pages[TAB].model
-    assert second.seed_hash == "0102030405"
-    assert second.progress.collected == {"Eastern Palace - Compass Chest"}
-    assert links(second) == links(first)
-    assert model.kept_expanded == page.model.kept_expanded
-    assert positions(model) == {node: (round(x, 1), round(y, 1)) for node, (x, y) in positions(page.model).items()}
-
-
-def test_what_is_held_is_saved_with_the_map(open_window, tmp_path, monkeypatch):
-    monkeypatch.setattr(DoorsTracker, "SAVE_DELAY", 0)
-    first = open_window()
-    first.start_autosave(tmp_path, restore=True)
-    held = STARTING_ITEMS | {"Hammer", "Big Key (Turtle Rock)"}
-    # As a click in the items panel sets it
-    first.set_held(held, {"Turtle_Rock": 2})
-    QTest.qWait(50)
-
-    second = open_window()
-    second.start_autosave(tmp_path, restore=True)
+    second = open_window(tmp_path)
+    second.tracker.start_autosave()
     page = second.pages[TAB]
-    assert page.model.progress.items == held
+    assert second.tracker.seed_hash == "0102030405"
+    assert second.tracker.progress == first.tracker.progress
     assert page.items_panel.counts["Turtle_Rock"].text() == "2"
+    assert links(second.tracker) == links(first.tracker)
+    assert page.model.kept_expanded == dungeon.model.kept_expanded
+    assert positions(page.model) == {node: (round(x, 1), round(y, 1)) for node, (x, y) in positions(dungeon.model).items()}
+    assert page.view.camera() == pytest.approx((120, -40, 0.5), abs=0.01)
     # A file from before what is held was saved
-    second.load_data({})
-    assert page.model.progress.items == STARTING_ITEMS
+    second.tracker.load_data({})
+    assert second.tracker.progress.items == STARTING_ITEMS
     assert page.items_panel.counts["Turtle_Rock"].text() == "0"
 
 
-def test_a_file_whose_items_cannot_be_read_leaves_the_map_its_seed(window):
-    window.seed_seen("aaaaaaaaaa")
+def test_the_rooms_are_saved_again_after_a_change_while_they_keep_moving():
+    tracker = launch()
+    add_rooms(tracker, 1)
+    assert tracker.ui.save_delay == SAVE_DELAY
+    tracker.autosave_due()
+    assert tracker.ui.save_delay is None
+
+    tracker.set_option("simulate", True)
+    add_rooms(tracker, 1)
+    tracker.autosave_due()
+    assert tracker.ui.save_delay == DRIFT_SAVE_DELAY
+    # Once: not for as long as the tracker is open
+    tracker.autosave_due()
+    assert tracker.ui.save_delay is None
+
+
+def test_a_file_whose_items_cannot_be_read_leaves_the_map_its_seed(tracker):
+    see_seed(tracker, SEED_A)
     with pytest.raises(ValueError):
-        window.load_data({"seed_hash": "bbbbbbbbbb", "collected": ["Eastern Palace - Compass Chest"], "items": 5})
-    assert (window.seed_hash, window.progress.collected) == ("aaaaaaaaaa", set())
+        tracker.load_data({"seed_hash": SEED_B, "collected": ["Eastern Palace - Compass Chest"], "items": 5})
+    assert (tracker.seed_hash, tracker.progress.collected) == (SEED_A, set())
 
 
-def test_each_seed_keeps_its_own_map(window, tmp_path):
-    window.start_autosave(tmp_path, restore=True)
-    window.seed_seen("aaaaaaaaaa")
-    grow(window.pages[TAB].model, 2)
-    first_map = links(window)
+def test_each_seed_keeps_its_own_map():
+    tracker = launch()
+    see_seed(tracker, SEED_A)
+    add_rooms(tracker, 2)
+    first_map = links(tracker)
 
-    window.seed_seen("bbbbbbbbbb")
-    assert links(window) == []
-    grow(window.pages[TAB].model, 1)
-    second_map = links(window)
+    see_seed(tracker, SEED_B)
+    assert links(tracker) == []
+    add_rooms(tracker, 1)
+    second_map = links(tracker)
 
-    window.seed_seen("aaaaaaaaaa")
-    assert links(window) == first_map
-    window.seed_seen("bbbbbbbbbb")
-    assert links(window) == second_map
+    see_seed(tracker, SEED_A)
+    assert links(tracker) == first_map
+    see_seed(tracker, SEED_B)
+    assert links(tracker) == second_map
 
 
 @pytest.mark.parametrize("damage", ["not yaml", "cut short", "missing"])
-def test_a_damaged_autosave_is_reported_and_left_alone(open_window, tmp_path, warnings, damage):
-    whole = autosave_of_a_map(open_window(), tmp_path)
-    file = tmp_path / "autosave.yaml"
+def test_a_damaged_autosave_is_reported_and_left_alone(damage):
+    storage, file = MemoryStorage(), autosave_name(None)
+    first = launch(storage)
+    add_rooms(first, 3)
+    first.save_now()
+    whole = storage[file]
     if damage == "missing":
-        file.unlink()
+        del storage[file]
     else:
         # Cut at the end of a line, which is still yaml
-        file.write_text("{{{{" if damage == "not yaml" else whole[: whole.index("\n", len(whole) // 2) + 1])
-    left = file.read_text() if file.exists() else None
+        storage[file] = "{{{{" if damage == "not yaml" else whole[: whole.index("\n", len(whole) // 2) + 1]
+    left = storage.get(file)
 
-    window = open_window()
-    window.start_autosave(tmp_path, restore=True)
-    assert warnings == ["Autosave not loaded"]
-    assert not window.autosave_action.isChecked()
-    assert window.settings["autosave"] is True
+    tracker = launch(storage)
+    assert tracker.ui.warnings == ["Autosave not loaded"]
+    # Off for this run, and not for the next
+    assert not tracker.autosave_on and tracker.settings["autosave"] is True
 
     # Nothing is saved over it, even on close
-    grow(window.pages[TAB].model, 1)
-    window.pages[TAB].rebuild()
-    window.close()
-    assert (file.read_text() if file.exists() else None) == left
+    add_rooms(tracker, 1)
+    assert tracker.ui.save_delay is None and not tracker.save_now()
+    assert storage.get(file) == left
 
 
-def test_a_save_that_fails_is_reported_once(window, tmp_path, warnings, monkeypatch):
-    monkeypatch.setattr(DoorsTracker, "SAVE_DELAY", 0)
-    window.start_autosave(tmp_path / "no such folder", restore=True)
+def test_a_save_that_fails_is_reported_once_and_turns_autosave_off(window, monkeypatch):
+    warnings = []
+    monkeypatch.setattr(window, "warn", lambda title, text: warnings.append(title))
+
+    def refuse(name, text):
+        raise OSError("no space")
+
+    monkeypatch.setattr(window.tracker.storage, "write", refuse)
+    window.tracker.start_autosave()
     for _ in range(2):
-        grow(window.pages[TAB].model, 1)
-        window.pages[TAB].rebuild()
-        QTest.qWait(50)
+        add_rooms(window.tracker, 1)
+        window.tracker.autosave_due()
     assert warnings == ["Autosave failed"]
     assert not window.autosave_action.isChecked()
 
 
-def test_a_seed_whose_autosave_is_damaged_gets_an_empty_map(window, tmp_path, warnings):
-    window.start_autosave(tmp_path, restore=True)
-    window.seed_seen("aaaaaaaaaa")
-    grow(window.pages[TAB].model, 2)
-    damaged = tmp_path / "autosave-bbbbbbbbbb.yaml"
-    damaged.write_text("{{{{")
+def test_a_seed_whose_autosave_is_damaged_gets_an_empty_map():
+    storage = MemoryStorage()
+    tracker = launch(storage)
+    see_seed(tracker, SEED_A)
+    add_rooms(tracker, 2)
+    storage[autosave_name(SEED_B)] = "{{{{"
 
-    window.seed_seen("bbbbbbbbbb")
-    assert warnings == ["Autosave not loaded"]
-    assert links(window) == []
-    window.close()
-    assert damaged.read_text() == "{{{{"
+    see_seed(tracker, SEED_B)
+    assert tracker.ui.warnings == ["Autosave not loaded"]
+    assert links(tracker) == []
+    tracker.save_now()
+    assert storage[autosave_name(SEED_B)] == "{{{{"
     # The map that was on screen was put away first
-    assert len(yaml.safe_load((tmp_path / "autosave-aaaaaaaaaa.yaml").read_text())[TAB]["door_links"]) == 2
+    assert links_saved(storage, SEED_A) == 2
 
 
-def test_a_latest_file_that_is_not_text_is_reported(open_window, tmp_path, warnings):
-    whole = autosave_of_a_map(open_window(), tmp_path)
-    (tmp_path / "latest.txt").write_bytes(b"\x81\x8d\x8f")
-
-    window = open_window()
-    window.start_autosave(tmp_path, restore=True)
+def test_a_latest_file_that_is_not_text_is_reported(open_window, tmp_path, monkeypatch):
+    (tmp_path / LATEST).write_bytes(b"\x81\x8d\x8f")
+    window, warnings = open_window(tmp_path), []
+    monkeypatch.setattr(window, "warn", lambda title, text: warnings.append(title))
+    window.tracker.start_autosave()
     assert warnings == ["Autosave not loaded"]
-    assert not window.autosave_action.isChecked()
-    window.close()
-    assert (tmp_path / "autosave.yaml").read_text() == whole
+    assert not window.tracker.autosave_on
 
 
-@pytest.mark.parametrize("use_saved", [True, False])
-def test_a_map_with_no_seed_only_replaces_a_seeds_saved_map_if_told_to(window, tmp_path, monkeypatch, use_saved):
-    window.start_autosave(tmp_path, restore=True)
-    window.seed_seen("aaaaaaaaaa")
-    grow(window.pages[TAB].model, 2)
-    saved_map = links(window)
-    window._write_autosave()
+@pytest.mark.parametrize("answer", [USE_SAVED, KEEP_MAP, DISCONNECT])
+def test_a_map_with_no_seed_only_replaces_a_seeds_saved_map_if_told_to(answer):
+    storage = MemoryStorage()
+    first = launch(storage)
+    see_seed(first, SEED_A)
+    add_rooms(first, 2)
+    first.save_now()
+    saved_map = links(first)
+
     # Another map with no seed, as after loading a file from an older version
-    window._clear_map()
-    window.seed_hash = None
-    grow(window.pages[TAB].model, 1)
-    loose_map = links(window)
-    asked = []
-    answer = DoorsTracker.USE_SAVED if use_saved else DoorsTracker.KEEP_MAP
-    monkeypatch.setattr(window, "_ask", lambda title, *rest: asked.append(title) or answer)
+    del storage[LATEST]
+    tracker = launch(storage, [answer])
+    add_rooms(tracker, 1)
+    loose_map = links(tracker)
 
-    assert window.seed_seen("aaaaaaaaaa")
-    assert asked == ["Saved map found"]
-    assert window.seed_hash == "aaaaaaaaaa"
-    assert links(window) == (saved_map if use_saved else loose_map)
-    if use_saved:
+    # False tells the auto-tracker to stop
+    assert see_seed(tracker, SEED_A) is (answer != DISCONNECT)
+    assert tracker.ui.asked == ["Saved map found"]
+    assert tracker.seed_hash == (None if answer == DISCONNECT else SEED_A)
+    assert links(tracker) == (saved_map if answer == USE_SAVED else loose_map)
+    if answer == USE_SAVED:
         # The map with no seed was put away, not lost
-        assert len(yaml.safe_load((tmp_path / "autosave.yaml").read_text())[TAB]["door_links"]) == 1
+        assert links_saved(storage, None) == 1
 
 
-def test_new_clears_the_map_and_its_seed(window, tmp_path, monkeypatch):
-    window.start_autosave(tmp_path, restore=True)
-    window.seed_seen("aaaaaaaaaa")
-    grow(window.pages[TAB].model, 2)
-    asked = []
-    monkeypatch.setattr(window, "_ask", lambda title, *rest, **more: asked.append(title) or DoorsTracker.NEW_MAP)
+def test_new_clears_the_map_and_its_seed():
+    storage = MemoryStorage()
+    tracker = launch(storage)
+    see_seed(tracker, SEED_A)
+    add_rooms(tracker, 2)
 
-    window.new_map()
-    assert (links(window), window.seed_hash, asked) == ([], None, [])
+    asyncio.run(tracker.new_map())
+    assert (links(tracker), tracker.seed_hash, tracker.ui.asked) == ([], None, [])
     # The seed's map is still in its autosave
-    assert len(yaml.safe_load((tmp_path / "autosave-aaaaaaaaaa.yaml").read_text())[TAB]["door_links"]) == 2
+    assert links_saved(storage, SEED_A) == 2
 
 
-@pytest.mark.parametrize("go_ahead", [True, False])
-def test_new_asks_first_when_the_map_would_be_lost(window, tmp_path, monkeypatch, go_ahead):
+@pytest.mark.parametrize("answer", [NEW_MAP, CANCEL])
+def test_new_asks_first_when_the_map_would_be_lost(answer):
     # No seed: the new map would take this one's place in the autosave
-    window.start_autosave(tmp_path, restore=True)
-    grow(window.pages[TAB].model, 2)
-    old_map = links(window)
-    asked = []
-    answer = DoorsTracker.NEW_MAP if go_ahead else DoorsTracker.CANCEL
-    monkeypatch.setattr(window, "_ask", lambda title, *rest, **more: asked.append(title) or answer)
+    tracker = launch(answers=[answer, answer])
+    add_rooms(tracker, 2)
+    old_map = links(tracker)
 
-    window.new_map()
-    assert asked == ["Start a new map?"]
-    assert links(window) == ([] if go_ahead else old_map)
+    asyncio.run(tracker.new_map())
+    assert tracker.ui.asked == ["Start a new map?"]
+    assert links(tracker) == ([] if answer == NEW_MAP else old_map)
     # With nothing on the map there is nothing to ask about
-    window.new_map()
-    assert len(asked) == (1 if go_ahead else 2)
+    asyncio.run(tracker.new_map())
+    assert len(tracker.ui.asked) == (1 if answer == NEW_MAP else 2)
 
 
-def test_new_asks_first_when_only_items_or_checks_were_entered(window, monkeypatch):
-    asked = []
-    monkeypatch.setattr(window, "_ask", lambda title, *rest, **more: asked.append(title) or DoorsTracker.NEW_MAP)
-    window.set_collected("Eastern Palace - Compass Chest", True)
-    window.new_map()
-    assert asked == ["Start a new map?"] and window.progress.collected == set()
-    window.set_held(STARTING_ITEMS | {"Hammer"}, {})
-    window.new_map()
-    assert len(asked) == 2 and window.progress.items == STARTING_ITEMS
+def test_new_asks_first_when_only_items_or_checks_were_entered():
+    tracker = new_tracker(answers=[NEW_MAP, NEW_MAP])
+    tracker.set_collected("Eastern Palace - Compass Chest", True)
+    asyncio.run(tracker.new_map())
+    assert tracker.ui.asked == ["Start a new map?"] and tracker.progress.collected == set()
+    tracker.set_held(STARTING_ITEMS | {"Hammer"}, {})
+    asyncio.run(tracker.new_map())
+    assert len(tracker.ui.asked) == 2 and tracker.progress.items == STARTING_ITEMS
 
 
-@pytest.mark.parametrize("go_ahead", [True, False])
-def test_new_while_connected_warns_first(window, tmp_path, monkeypatch, go_ahead):
-    window.start_autosave(tmp_path, restore=True)
-    window.seed_seen("aaaaaaaaaa")
-    grow(window.pages[TAB].model, 2)
-    old_map = links(window)
-    window.connected = True
-    asked = []
-    answer = DoorsTracker.NEW_MAP if go_ahead else DoorsTracker.CANCEL
-    monkeypatch.setattr(window, "_ask", lambda title, *rest, **more: asked.append(title) or answer)
+@pytest.mark.parametrize("answer", [NEW_MAP, CANCEL])
+def test_new_while_connected_warns_first(answer):
+    tracker = launch(answers=[answer])
+    see_seed(tracker, SEED_A)
+    add_rooms(tracker, 2)
+    old_map = links(tracker)
+    tracker.connected = True
 
-    window.new_map()
-    # The tracker reads the game again straight away
-    window.seed_seen("aaaaaaaaaa")
-    assert asked == ["Connected to a game"]
-    assert window.seed_hash == "aaaaaaaaaa"
-    assert links(window) == ([] if go_ahead else old_map)
+    asyncio.run(tracker.new_map())
+    # The auto-tracker reads the game again straight away
+    see_seed(tracker, SEED_A)
+    assert tracker.ui.asked == ["Connected to a game"]
+    assert tracker.seed_hash == SEED_A
+    assert links(tracker) == ([] if answer == NEW_MAP else old_map)
 
 
-@pytest.mark.parametrize("go_ahead", [True, False])
-def test_opening_a_map_for_another_seed_than_the_games_asks_first(window, tmp_path, monkeypatch, go_ahead):
-    window.connected = True
-    window.seed_seen("aaaaaaaaaa")
-    files = {seed: tmp_path / f"{seed}.yaml" for seed in ("aaaaaaaaaa", "bbbbbbbbbb")}
-    for seed, file in files.items():
-        file.write_text(yaml.dump({**window.tracker_data(), "seed_hash": seed}))
-    grow(window.pages[TAB].model, 2)
-    old_map = links(window)
-    asked = []
-    answer = DoorsTracker.DISCONNECT if go_ahead else DoorsTracker.CANCEL
-    monkeypatch.setattr(window, "_ask", lambda title, *rest: asked.append(title) or answer)
+@pytest.mark.parametrize("answer", [DISCONNECT, CANCEL])
+def test_opening_a_map_for_another_seed_than_the_games_asks_first(answer):
+    tracker = new_tracker(answers=[answer])
+    tracker.connected = True
+    see_seed(tracker, SEED_A)
+    files = {seed: yaml.dump({**tracker.tracker_data(), "seed_hash": seed}) for seed in (SEED_A, SEED_B)}
+    add_rooms(tracker, 2)
+    old_map = links(tracker)
 
-    window.load_file(str(files["bbbbbbbbbb"]))
-    assert asked == ["Different seed"]
-    assert (window.seed_hash, links(window)) == (("bbbbbbbbbb", []) if go_ahead else ("aaaaaaaaaa", old_map))
+    assert asyncio.run(tracker.open_text(files[SEED_B], "b.yaml")) is (answer == DISCONNECT)
+    assert tracker.ui.asked == ["Different seed"]
+    assert (tracker.seed_hash, links(tracker)) == ((SEED_B, []) if answer == DISCONNECT else (SEED_A, old_map))
     # A map for the game's own seed is opened with no question
-    window.load_file(str(files["aaaaaaaaaa"]))
-    assert (window.seed_hash, links(window), len(asked)) == ("aaaaaaaaaa", [], 1)
+    assert asyncio.run(tracker.open_text(files[SEED_A], "a.yaml"))
+    assert (tracker.seed_hash, links(tracker), len(tracker.ui.asked)) == (SEED_A, [], 1)
 
 
-@pytest.mark.parametrize("new_map", [True, False])
-def test_with_autosave_off_a_different_seed_asks_before_the_map_changes_seed(window, monkeypatch, new_map):
-    window.seed_seen("aaaaaaaaaa")
-    grow(window.pages[TAB].model, 2)
-    old_map = links(window)
-    asked = []
-    answer = DoorsTracker.NEW_MAP if new_map else DoorsTracker.KEEP_MAP
-    monkeypatch.setattr(window, "_ask", lambda title, *rest: asked.append(title) or answer)
+@pytest.mark.parametrize("answer", [NEW_MAP, KEEP_MAP, DISCONNECT])
+def test_with_autosave_off_a_different_seed_asks_before_the_map_changes_seed(answer):
+    tracker = new_tracker(answers=[answer])
+    see_seed(tracker, SEED_A)
+    add_rooms(tracker, 2)
+    old_map = links(tracker)
 
-    window.seed_seen("bbbbbbbbbb")
-    window.seed_seen("bbbbbbbbbb")
-    assert asked == ["Different seed"]
-    assert window.seed_hash == "bbbbbbbbbb"
-    assert links(window) == ([] if new_map else old_map)
+    assert see_seed(tracker, SEED_B) is (answer != DISCONNECT)
+    assert tracker.ui.asked == ["Different seed"]
+    assert links(tracker) == ([] if answer == NEW_MAP else old_map)
+    assert tracker.seed_hash == (SEED_A if answer == DISCONNECT else SEED_B)
+    # It is asked once for the new seed
+    assert see_seed(tracker, tracker.seed_hash)
 
 
 @pytest.mark.parametrize("change", ["a file is opened", "a new map is started", "the map is kept for another seed"])
-def test_what_was_read_from_a_game_or_asked_of_it_is_not_carried_to_another(window, monkeypatch, change):
-    window.seed_seen("aaaaaaaaaa")
-    window.set_held(frozenset({"Hammer"}), {})
+def test_what_was_read_from_a_game_or_asked_of_it_is_not_carried_to_another(tracker, change):
+    see_seed(tracker, SEED_A)
+    tracker.set_held(frozenset({"Hammer"}), {})
     # The cheat, asked for and not yet done
-    window.cheat_wanted = True
-    monkeypatch.setattr(window, "_ask", lambda *args: DoorsTracker.KEEP_MAP)
+    tracker.cheat_wanted = True
 
     if change == "a file is opened":
-        window.load_data({"seed_hash": "bbbbbbbbbb"})
+        tracker.load_data({"seed_hash": SEED_B})
     elif change == "a new map is started":
-        monkeypatch.setattr(window, "_ask", lambda *args, **more: DoorsTracker.NEW_MAP)
-        window.new_map()
+        tracker.ui.answers = [NEW_MAP]
+        asyncio.run(tracker.new_map())
     else:
-        window.seed_seen("bbbbbbbbbb")
-    assert not window.cheat_wanted and not window.seed_map_wanted
-    assert window.pages[TAB].model.progress.items == STARTING_ITEMS
-
-
-def test_disconnecting_leaves_the_map_and_its_seed_alone(window, monkeypatch):
-    window.seed_seen("aaaaaaaaaa")
-    grow(window.pages[TAB].model, 2)
-    old_map = links(window)
-    monkeypatch.setattr(window, "_ask", lambda *args: DoorsTracker.DISCONNECT)
-
-    # False tells the tracker to stop
-    assert window.seed_seen("bbbbbbbbbb") is False
-    assert (links(window), window.seed_hash) == (old_map, "aaaaaaaaaa")
+        tracker.ui.answers = [KEEP_MAP]
+        see_seed(tracker, SEED_B)
+    assert not tracker.cheat_wanted and not tracker.seed_map_wanted
+    assert tracker.progress.items == STARTING_ITEMS

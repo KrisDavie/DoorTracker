@@ -1,6 +1,6 @@
 """A randomizer spoiler log opened in place of a tracker file."""
 
-from PySide6.QtWidgets import QMessageBox
+import asyncio
 
 from data.doors_data import dungeon_lobbies
 from gui.Doors import spoiler
@@ -128,18 +128,15 @@ def test_a_spoiler_says_which_of_the_original_trap_doors_the_seed_kept():
     assert {door for door, icon in model.special_doors.items() if icon == "Trap Door"} == {"TR Dodgers SE"}
 
 
-def test_opening_a_spoiler_log_shows_its_map_and_a_file_that_is_neither_changes_nothing(window, tmp_path, monkeypatch):
-    shown = []
-    monkeypatch.setattr(QMessageBox, "warning", lambda *args: shown.append(args[1]))
-    log = tmp_path / "spoiler.txt"
-    log.write_text("Doors:\n\nEastern Courtyard N <=> Eastern Darkness S (Eastern Palace)\n\nDoor Types:\n\nEastern Courtyard N (Eastern Palace) Trap Door\n")
-    assert window.load_file(str(log))
-    model = window.pages["Eastern_Palace"].model
-    assert shown == [] and DOORS["Eastern Courtyard N"].tile in model.tiles
+def test_opening_a_spoiler_log_shows_its_map_and_a_file_that_is_neither_changes_nothing(tracker):
+    log = "Doors:\n\nEastern Courtyard N <=> Eastern Darkness S (Eastern Palace)\n\nDoor Types:\n\nEastern Courtyard N (Eastern Palace) Trap Door\n"
+    assert asyncio.run(tracker.open_text(log, "spoiler.txt"))
+    model = tracker.maps["Eastern_Palace"].model
+    assert tracker.ui.warnings == [] and DOORS["Eastern Courtyard N"].tile in model.tiles
     assert model.special_doors["Eastern Courtyard N"] == "Trap Door"
 
-    window.progress.collected = {"Eastern Palace - Compass Chest"}
-    before = (set(model.tiles), dict(model.special_doors), set(window.progress.collected))
+    tracker.progress.collected = {"Eastern Palace - Compass Chest"}
+    before = (set(model.tiles), dict(model.special_doors), set(tracker.progress.collected))
     refused = {
         "broken.yaml": "Eastern_Palace:\n  door_links: [\n",
         "empty.yaml": "",
@@ -149,7 +146,6 @@ def test_opening_a_spoiler_log_shows_its_map_and_a_file_that_is_neither_changes_
         "multiworld.txt": "Doors:\nPlayer 1: Eastern Courtyard N <=> Eastern Darkness S (Eastern Palace)\n",
     }
     for name, text in refused.items():
-        (tmp_path / name).write_text(text)
-        assert not window.load_file(str(tmp_path / name))
-    assert shown == ["File not opened"] * len(refused)
-    assert (set(model.tiles), dict(model.special_doors), set(window.progress.collected)) == before
+        assert not asyncio.run(tracker.open_text(text, name))
+    assert tracker.ui.warnings == ["File not opened"] * len(refused)
+    assert (set(model.tiles), dict(model.special_doors), set(tracker.progress.collected)) == before

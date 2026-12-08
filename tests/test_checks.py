@@ -13,7 +13,7 @@ from gui.Doors import seed_settings
 from gui.Doors.logic import HEARTS, ITEMS_AT, ITEMS_LENGTH, ORANGE, READABLE, holds, items_held, with_hearts
 from gui.Doors.rooms import DOORS, SPLIT, SUPERTILES, Node, tile_of
 from gui.Doors.rules import check_regions, check_rules, passage_rules, seeded_rules
-from gui.qt.style import BLOCKED, DOOR_OPEN
+from gui.Doors.style import BLOCKED, DOOR_OPEN
 from support import At, hold, model_leading_to, new_model
 
 # After the tracker's own modules, which make the randomizer importable
@@ -401,7 +401,7 @@ def test_a_door_on_screen_changes_colour_when_the_items_held_do(window, app):
         return page.view.grab().toImage().pixelColor(middle).name()
 
     assert colour() == BLOCKED
-    window.set_held(frozenset({"Cane of Somaria"}), {})
+    window.tracker.set_held(frozenset({"Cane of Somaria"}), {})
     assert colour() == DOOR_OPEN
 
 
@@ -698,8 +698,8 @@ def test_a_check_is_named_on_hover_and_collected_by_clicking(window, app):
     # A click collects it, a right click takes that back; a second click changes nothing
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=on_it)
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=on_it)
-    assert window.progress.collected == {name}
+    assert window.tracker.progress.collected == {name}
     page.set_hover(page.hit_at(At(on_it)))
     assert page.status.text() == f"{name}   (collected)"
     QTest.mouseClick(viewport, Qt.MouseButton.RightButton, pos=on_it)
-    assert window.progress.collected == set()
+    assert window.tracker.progress.collected == set()

@@ -13,9 +13,10 @@ import sni_tracker
 from gui.Doors import seed_settings
 from gui.Doors.graph_model import DoorState
 from gui.Doors.logic import ZELDA_DELIVERED
+from gui.Doors.options import DEFAULT_SETTINGS, OPTIONS
 from gui.Doors.rooms import DOORS
-from gui.qt.settings_panel import OPTIONS
-from support import grow
+from gui.Doors.tracker import NEW_MAP
+from support import MemoryStorage, grow, new_tracker
 
 TAB = "Turtle_Rock"
 
@@ -24,13 +25,13 @@ TAB = "Turtle_Rock"
     "text", ["split_rooms: [not closed", "", "split_rooms: false\nsimulate: sometimes\n", "spacing: .nan\n", "spacing: .inf\n", "window: zz\n"]
 )
 def test_a_settings_file_that_cannot_be_used_is_reported_and_the_defaults_used(open_window, tmp_path, monkeypatch, text):
-    file = tmp_path / "settings.yaml"
-    file.write_text(text)
+    (tmp_path / "settings.yaml").write_text(text)
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
 
-    window = open_window(file, size=None)
-    assert window.settings == DoorsTracker.DEFAULT_SETTINGS | {"window": window.settings["window"]}
+    window = open_window(tmp_path, size=None)
+    settings = window.tracker.settings
+    assert settings == DEFAULT_SETTINGS | {"window": settings["window"]}
     # Hex that is no window geometry is not an error: the window takes its usual size
     assert len(warnings) == (0 if text.startswith("window") else 1)
     assert window.height() == DoorsTracker.WINDOW_SIZES["medium"][1]
@@ -45,12 +46,10 @@ def test_the_help_menu_shows_the_ai_disclosure_and_the_credits(window, monkeypat
     assert shown == [("AI Disclosure", DoorsTracker.AI_DISCLOSURE), ("Credits", DoorsTracker.CREDITS)]
 
 
-def test_a_slider_value_outside_its_range_is_brought_into_it(open_window, tmp_path):
-    file = tmp_path / "settings.yaml"
-    file.write_text("spacing: 1.0e+300\ndead_end_pull: -7\n")
-    window = open_window(file)
-    assert (window.settings["spacing"], window.settings["dead_end_pull"]) == (200.0, 1.0)
-    assert {(page.model.spacing, page.model.leaf_pull) for page in window.pages.values()} == {(200.0, 1.0)}
+def test_a_slider_value_outside_its_range_is_brought_into_it():
+    tracker = new_tracker(MemoryStorage({"settings.yaml": "spacing: 1.0e+300\ndead_end_pull: -7\n"}))
+    assert (tracker.settings["spacing"], tracker.settings["dead_end_pull"]) == (200.0, 1.0)
+    assert {(dungeon.model.spacing, dungeon.model.leaf_pull) for dungeon in tracker.maps.values()} == {(200.0, 1.0)}
 
 
 def shown(option, control):
@@ -64,7 +63,7 @@ def shown(option, control):
 
 def test_every_control_of_the_panels_changes_its_setting_and_shows_one_changed_elsewhere(window):
     for name, option in OPTIONS.items():
-        control, before = window.panels.controls[name], window.settings[name]
+        control, before = window.panels.controls[name], window.tracker.settings[name]
         assert shown(option, control) == before, name
         if option.choices:
             control.setCurrentIndex((control.currentIndex() + 1) % control.count())
@@ -73,8 +72,8 @@ def test_every_control_of_the_panels_changes_its_setting_and_shows_one_changed_e
             control.setValue(high if control.value() == low else low)
         else:
             control.click()
-        assert window.settings[name] == shown(option, control) != before, name
-        window.set_option(name, before)
+        assert window.tracker.settings[name] == shown(option, control) != before, name
+        window.tracker.set_option(name, before)
         assert shown(option, control) == before, name
 
 
@@ -103,74 +102,83 @@ def test_only_a_standard_seed_has_zelda_to_deliver(window):
     # Her cell in the items panel, with what else has been done
     delivered = next(label for slot, label in page.items_panel.slots if slot.items == (ZELDA_DELIVERED,))
 
-    assert window.settings["mode"] == "open" and model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
-    window.set_option("mode", "standard")
+    tracker = window.tracker
+    assert tracker.settings["mode"] == "open" and model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
+    tracker.set_option("mode", "standard")
     assert model.door_state(behind) is DoorState.BLOCKED and not delivered.isHidden()
     # That she has been is not a setting: it is kept as what is held is
     QTest.mouseClick(delivered, Qt.MouseButton.LeftButton)
-    assert model.door_state(behind) is DoorState.OPEN and ZELDA_DELIVERED in window.tracker_data()["items"]
+    assert model.door_state(behind) is DoorState.OPEN and ZELDA_DELIVERED in tracker.tracker_data()["items"]
     QTest.mouseClick(delivered, Qt.MouseButton.RightButton)
     assert model.door_state(behind) is DoorState.BLOCKED
-    window.set_option("mode", "inverted")
+    tracker.set_option("mode", "inverted")
     assert model.door_state(behind) is DoorState.OPEN and delivered.isHidden()
 
 
 def test_the_seeds_settings_are_kept_with_the_map_and_a_new_map_starts_with_them(window, monkeypatch):
-    def seed():
-        return {name: window.settings[name] for name in seed_settings.DEFAULTS}
+    tracker = window.tracker
 
-    mine = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard", "item_functionality": "hard"}
-    for name, value in mine.items():
-        window.set_option(name, value)
-    saved = window.tracker_data()
-    assert saved["seed"] == mine
+    def seed():
+        return {name: tracker.settings[name] for name in seed_settings.DEFAULTS}
+
+    changed = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard", "item_functionality": "hard"}
+    for name, value in changed.items():
+        tracker.set_option(name, value)
+    saved = tracker.tracker_data()
+    assert saved["seed"] == changed
 
     # A map saved with other settings brings them, and one from before they were saved leaves them as they are
     other = seed_settings.DEFAULTS | {"enemy_shuffle": True}
-    window.load_data({name: {} for name in window.pages} | {"seed": other})
+    tracker.load_data({name: {} for name in tracker.maps} | {"seed": other})
     assert seed() == other
-    window.load_data({name: {} for name in window.pages})
+    tracker.load_data({name: {} for name in tracker.maps})
     assert seed() == other
-    window.load_data(saved)
-    assert seed() == mine
+    tracker.load_data(saved)
+    assert seed() == changed
     # The Seed panel shows what a map brought
     assert window.panels.controls["mode"].currentData() == "standard"
+
     # A new map keeps them
-    monkeypatch.setattr(window, "_ask", lambda *args, **more: DoorsTracker.NEW_MAP)
+    async def agree(*args, **more):
+        return NEW_MAP
+
+    monkeypatch.setattr(window, "ask", agree)
+    tracker.set_collected("Turtle Rock - Compass Chest", True)
     window.new_map()
-    assert window.tracker_data()["seed"] == mine
+    assert tracker.progress.collected == set() and tracker.tracker_data()["seed"] == changed
 
 
 def test_a_map_that_cannot_be_loaded_leaves_the_one_on_screen_and_its_settings(window, tmp_path, monkeypatch):
+    tracker = window.tracker
     # A map with something of everything a file holds
-    grow(window.pages[TAB].model, 3)
-    window.seed_hash = "aaaaaaaaaa"
-    window.set_collected("Turtle Rock - Compass Chest", True)
-    window.set_held(frozenset({"Hammer"}), {"Turtle Rock": 1})
-    map_before, settings_before = window.tracker_data(), dict(window.settings)
+    grow(tracker.maps[TAB].model, 3)
+    tracker.seed_hash = "aaaaaaaaaa"
+    tracker.set_collected("Turtle Rock - Compass Chest", True)
+    tracker.set_held(frozenset({"Hammer"}), {"Turtle Rock": 1})
+    map_before, settings_before = tracker.tracker_data(), dict(tracker.settings)
 
     def another(**parts):
         seed = seed_settings.DEFAULTS | {"swordless": True, "mode": "standard"}
-        return {name: {} for name in window.pages} | {"seed_hash": "bbbbbbbbbb", "collected": [], "items": ["Bow"], "seed": seed} | parts
+        return {name: {} for name in tracker.maps} | {"seed_hash": "bbbbbbbbbb", "collected": [], "items": ["Bow"], "seed": seed} | parts
 
     # Its last tab cannot be read, after the others have been shown
     with pytest.raises(AttributeError):
-        window.load_data(another(**{list(window.pages)[-1]: {"tiles": "garbage"}}))
-    assert (window.tracker_data(), window.settings) == (map_before, settings_before)
+        tracker.load_data(another(**{list(tracker.maps)[-1]: {"tiles": "garbage"}}))
+    assert (tracker.tracker_data(), tracker.settings) == (map_before, settings_before)
     # One of its settings has a value the setting cannot have. Opened as a file, that is said
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
     file = tmp_path / "bad.yaml"
     file.write_text(yaml.dump(another(seed={"pottery_mode": "some"})))
     assert window.load_file(str(file)) is False and len(warnings) == 1
-    assert (window.tracker_data(), window.settings) == (map_before, settings_before)
+    assert (tracker.tracker_data(), tracker.settings) == (map_before, settings_before)
 
 
-def test_a_map_from_before_the_seeds_settings_were_saved_has_them_out_of_its_items(window):
+def test_a_map_from_before_the_seeds_settings_were_saved_has_them_out_of_its_items(tracker):
     # Older versions kept a swordless seed, and a seed's swamp being where it was, among the items held
     held = {"items": ["Hammer", "swordless", "swamp in place"], "small_keys": {}}
-    window.load_data({name: {} for name in window.pages} | held)
-    assert window.tracker_data()["items"] == ["Hammer"] and window.settings["swordless"]
+    tracker.load_data({name: {} for name in tracker.maps} | held)
+    assert tracker.tracker_data()["items"] == ["Hammer"] and tracker.settings["swordless"]
 
 
 @pytest.fixture
@@ -187,44 +195,46 @@ def runs(window, monkeypatch):
 
     monkeypatch.setattr(sni_tracker, "sni_probe", probe)
     yield asked
-    window.stop_tracking()
+    window.tracker.stop_tracking()
     window._pump_asyncio()  # the runs that were stopped end
 
 
 def test_the_auto_tracking_box_turns_tracking_on_and_off_and_shows_whether_it_is_on(window, runs):
-    box = window.panels.boxes["tracking"]
+    box, tracker = window.panels.boxes["tracking"], window.tracker
     assert not box.isChecked()
     box.click()
-    assert runs == [None] and window.sni_task is not None
+    assert runs == [None] and tracker.tracking
+    # The window's title says what it is doing
+    assert window.windowTitle() == "Janker Door Tracker - Connecting to SNI..."
     box.click()
-    assert window.sni_task is None
+    assert not tracker.tracking
     # Tracking started or stopped by anything else shows in the box
-    window.start_tracking()
+    tracker.start_tracking()
     assert box.isChecked()
-    window.stop_tracking()
+    tracker.stop_tracking()
     assert not box.isChecked()
 
 
 def test_the_device_list_shows_the_one_in_use_and_picking_another_tracks_that_one(window, runs):
-    devices, refresh = window.panels.dropdowns["device"], window.panels.buttons["refresh_devices"]
+    devices, refresh, tracker = window.panels.dropdowns["device"], window.panels.buttons["refresh_devices"], window.tracker
     # With tracking off there is no list to pick from or to refresh
     assert not devices.isEnabled() and not refresh.isEnabled()
-    window.start_tracking()
+    tracker.start_tracking()
     assert not devices.isEnabled() and refresh.isEnabled()
     # Filling the list picks nothing
-    window.set_devices(["fake://snes", "fake://other"], "fake://other")
+    tracker.device = "fake://other"
+    tracker.set_devices(["fake://snes", "fake://other"])
     assert devices.currentText() == "fake://other" and devices.isEnabled() and runs == [None]
     QTest.keyClick(devices, Qt.Key.Key_Up)
     assert runs == [None, "fake://snes"]
     # The refresh button has the tracker list them again
     refresh.click()
-    assert window.devices_wanted
-    window.stop_tracking()
+    assert tracker.devices_wanted
+    tracker.stop_tracking()
     assert not devices.isEnabled() and not refresh.isEnabled()
 
 
 def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path):
-    file = tmp_path / "settings.yaml"
     changed = {
         "follow_player": True,
         "auto_join": False,
@@ -234,18 +244,18 @@ def test_options_changed_in_one_window_are_set_in_the_next(open_window, tmp_path
         "repulsion": "circles",
         "pottery_mode": "nonempty",
     }
-    first = open_window(file)
+    first = open_window(tmp_path)
     first.select_dungeon(TAB)
     for name, value in changed.items():
-        first.set_option(name, value)
+        first.tracker.set_option(name, value)
     first.resize(first.width(), 600)
     first.close()
 
-    second = open_window(file, size=None)
+    second = open_window(tmp_path, size=None)
     # Only the height: the test screen is narrower than the window can be, and Qt fits a restored window to the screen
     assert second.height() == 600
     assert second.current_dungeon() == TAB
-    assert {name: second.settings[name] for name in changed} == changed
+    assert {name: second.tracker.settings[name] for name in changed} == changed
     # Its panels show them, and they are the same in every tab
     assert {name: shown(OPTIONS[name], second.panels.controls[name]) for name in changed} == changed
     models = [page.model for page in second.pages.values()]

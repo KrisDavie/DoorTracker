@@ -60,12 +60,12 @@ def test_the_mouse_leaving_the_map_clears_the_hover(window, app):
 
 def test_a_file_naming_doors_this_version_does_not_know_is_still_drawn(window, app):
     page = page_with_map(window, app)
-    saved = page.return_connections()
+    saved = page.dungeon.save()
     saved["door_links"].append({"door": "No Such Door N", "linked_door": saved["door_links"][0]["door"]})
     saved["lobby_doors"].append({"door": "No Such Door S", "lobby": "Nowhere"})
     saved["special_doors"]["No Such Door E"] = "Bow"
 
-    page.load_yaml(saved)
+    page.dungeon.load(saved)
     app.processEvents()
     assert set(page._rooms) == set(page.model.nodes())
 
@@ -81,7 +81,7 @@ def test_a_hole_that_lands_where_the_original_games_does_is_not_picked_to_link(w
         page.fit_view()
         app.processEvents()
         QTest.mouseClick(page.view.viewport(), Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, on_screen(page, *page.model.port(hole)))
-        assert page.selected_door == (None if as_they_were else hole)
+        assert page.dungeon.selected_door == (None if as_they_were else hole)
 
 
 def test_linking_two_doors_by_clicking_then_removing_the_link(window, app):
@@ -91,9 +91,9 @@ def test_linking_two_doors_by_clicking_then_removing_the_link(window, app):
     links = len(model.door_links)
 
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, on_screen(page, *model.port(first)))
-    assert page.selected_door == first
+    assert page.dungeon.selected_door == first
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, on_screen(page, *model.port(second)))
-    assert page.selected_door is None
+    assert page.dungeon.selected_door is None
     assert [(x.door, x.linked_door) for x in model.door_links[links:]] == [(first, second)]
 
     edge = next(item.edge for item in page._links if item.edge.link is model.door_links[-1])
@@ -132,7 +132,7 @@ def test_the_player_is_drawn_over_a_rooms_counts_and_those_over_its_icons_and_do
     model.annotate(door, "Bomb Door", [])
     page.rebuild()
     # The player stands on the door with the icon
-    page.auto_draw_player(DOORS[door].x * 512, DOORS[door].y * 512, tile)
+    page.dungeon.auto_draw_player(DOORS[door].x * 512, DOORS[door].y * 512, tile)
     assert page._player.isVisible()
     # The items whose bounding box is at the player, topmost first
     at = page.scene.items(page._player.pos(), Qt.ItemSelectionMode.IntersectsItemBoundingRect, Qt.SortOrder.DescendingOrder, QTransform())
@@ -143,9 +143,9 @@ def test_the_player_is_drawn_over_a_rooms_counts_and_those_over_its_icons_and_do
 def test_the_player_marker_is_hidden_when_there_is_no_player(window, app):
     page = page_with_map(window, app)
     assert not page._player.isVisible()
-    page.auto_draw_player(256, 256, next(iter(page.model.tiles)))
+    page.dungeon.auto_draw_player(256, 256, next(iter(page.model.tiles)))
     assert page._player.isVisible()
-    page.clear_player()
+    page.dungeon.clear_player()
     assert not page._player.isVisible()
 
 
@@ -164,11 +164,11 @@ def test_the_player_marker_follows_an_arrival_in_another_part_of_a_split_superti
     assert here != there and {here, there} <= set(page._rooms)
     # The two parts are drawn apart
     model.pos[there] = [model.pos[here][0] + 300, model.pos[here][1]]
-    page._arrived(first, False)
-    page.auto_draw_player(DOORS[first].x * 512, DOORS[first].y * 512, tile)
+    page.dungeon.arrived(first)
+    page.dungeon.auto_draw_player(DOORS[first].x * 512, DOORS[first].y * 512, tile)
     assert model.player is not None and model.player.node == here
     before = page._player.pos()
-    page._arrived(second, False)
+    page.dungeon.arrived(second)
     assert model.player.node == there
     assert page._player.pos().x() == before.x() + 300
 

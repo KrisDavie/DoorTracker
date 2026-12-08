@@ -35,6 +35,8 @@ PLAYER = "#e60000"
 EDGE_FADED = "#c9cdd4"
 WARP_COLOUR = "#7b4fc4"
 DROP_COLOUR = "#4a4f57"
+JOINED_COLOUR = "white"  # a link whose two rooms are joined at the doorway
+INTERIOR_COLOUR = "#222"  # a connection inside a supertile
 OUTLINE = "#111"  # around a door dot or a check
 
 

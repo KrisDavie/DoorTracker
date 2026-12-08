@@ -4,13 +4,13 @@ from PySide6.QtCore import QPointF, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QToolButton
 
-import DoorsTracker
 from data.doors_sprite_data import REACHABLE, dungeon_lobbies
 from gui.Doors import kill_rooms, seed_settings
 from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, CheckState, DoorState
 from gui.Doors.kill_rooms import KILL_ROOMS, NA, PICKS, ROOMS_BY_TILE, clearing
 from gui.Doors.logic import SWORDLESS, holds
 from gui.Doors.rules import boss_rules
+from gui.qt.pickers import EnemyPicker
 from support import At, hold, model_leading_to, new_model
 
 # In the original game: a red mimic, which dies only to arrows, and two green ones
@@ -82,7 +82,7 @@ def test_a_click_on_an_enemy_beside_a_check_is_on_the_enemy_however_far_out_the_
     window.select_dungeon("Hyrule_Castle")
     page = window.pages["Hyrule_Castle"]
     page.model.add_tile(KILL_ROOMS[room].tile, has_been_lit=True)
-    window.set_option("enemy_shuffle", True)
+    window.tracker.set_option("enemy_shuffle", True)
     page.fit_view()
     app.processEvents()
     # Far out, a check is clicked from further off than its square reaches
@@ -219,7 +219,7 @@ def test_an_enemy_is_named_on_hover_and_its_kind_picked_by_clicking(window, app,
     window.select_dungeon("Palace_of_Darkness")
     page = window.pages["Palace_of_Darkness"]
     page.model.add_tile(KILL_ROOMS[ROOM].tile, has_been_lit=True)
-    window.set_option("enemy_shuffle", True)
+    window.tracker.set_option("enemy_shuffle", True)
     page.fit_view()
     app.processEvents()
     node = next(n for n in page.model.nodes() if any(spot.room == ROOM for spot in page.model.enemy_spots(n)))
@@ -241,7 +241,7 @@ def test_an_enemy_is_named_on_hover_and_its_kind_picked_by_clicking(window, app,
 
     # In any other seed the enemy there is the original game's, which no click changes
     page.model.set_enemy(ROOM, RED, "Stalfos")
-    window.set_option("enemy_shuffle", False)
+    window.tracker.set_option("enemy_shuffle", False)
     page.set_hover(page.hit_at(At(on_it)))
     assert page.status.text() == f"{ROOM}: RedEyegoreMimic"
     asked = []
@@ -279,16 +279,16 @@ def test_the_enemies_on_screen_change_when_the_items_held_do(window, app):
         return [enemy.picture for enemy in page._doors[node].enemies]
 
     assert on_screen() == ["RedMimic", "GreenMimic", "GreenMimic"]
-    window.set_held(frozenset({"Fighter Sword"}), {})
+    window.tracker.set_held(frozenset({"Fighter Sword"}), {})
     assert on_screen() == ["RedMimic"]
-    window.set_held(frozenset({"Fighter Sword", "Bow"}), {})
+    window.tracker.set_held(frozenset({"Fighter Sword", "Bow"}), {})
     assert on_screen() == []
-    window.set_held(frozenset(), {})
+    window.tracker.set_held(frozenset(), {})
     assert on_screen() == ["RedMimic", "GreenMimic", "GreenMimic"]
 
 
 def test_the_enemy_picker_has_every_kind_and_na(window):
-    picker = DoorsTracker.EnemyPicker(window, window.assets)
+    picker = EnemyPicker(window, window.assets)
     buttons = {button.objectName(): button for button in picker.findChildren(QToolButton)}
     assert set(buttons) == {*PICKS, NA}
     assert not [pick for pick in PICKS if buttons[pick].icon().isNull()]

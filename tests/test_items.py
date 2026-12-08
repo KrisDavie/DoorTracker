@@ -138,7 +138,7 @@ def test_the_panel_lights_what_is_held(window):
     assert shown["Hammer"].pixmap().toImage() != picture_in_cell("Hammer")
 
     held = frozenset({"Hammer", "Fighter Sword", "Master Sword", "Big Key (Desert Palace)"})
-    window.set_held(held, {"Desert_Palace": 2})
+    window.tracker.set_held(held, {"Desert_Palace": 2})
     assert shown["Fighter Sword"].toolTip() == "Master Sword"  # the better one
     assert shown["Hammer"].pixmap().toImage() == picture_in_cell("Hammer")
     assert shown["Hookshot"].pixmap().toImage() != picture_in_cell("Hookshot")  # greyed out
@@ -178,27 +178,27 @@ def test_clicking_in_the_panel_sets_what_is_held_in_every_tab(window, app):
     QTest.mouseClick(panel.counts["Desert_Palace"], left)
     QTest.mouseClick(panel.counts["Swamp_Palace"], right)  # not below none
     QTest.mouseClick(panel.big_keys["Thieves_Town"], left)
-    assert window.progress.items == STARTING_ITEMS | {"Hammer", "Big Key (Thieves Town)"}
+    assert window.tracker.progress.items == STARTING_ITEMS | {"Hammer", "Big Key (Thieves Town)"}
     assert other.model.check_state(chest) is CheckState.UNROUTED
     assert other.items_panel.counts["Desert_Palace"].text() == "2"
     assert other.items_panel.counts["Swamp_Palace"].text() == "0"
 
     QTest.mouseClick(shown["Hammer"], right)
-    assert window.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)"}
+    assert window.tracker.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)"}
     assert other.model.check_state(chest) is CheckState.UNROUTED_BLOCKED
 
     # Not an item, and it has a cell all the same
     QTest.mouseClick(shown["Open Floodgate"], left)
-    assert window.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)", "Open Floodgate"}
+    assert window.tracker.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)", "Open Floodgate"}
     QTest.mouseClick(shown["Open Floodgate"], right)
-    assert window.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)"}
+    assert window.tracker.progress.items == STARTING_ITEMS | {"Big Key (Thieves Town)"}
 
     # Hearts go up from the three the game starts with, and not back below them
     QTest.mouseClick(panel.hearts, left)
-    assert hearts_held(window.progress.items) == 4 and other.items_panel.hearts.toolTip() == "4 hearts"
+    assert hearts_held(window.tracker.progress.items) == 4 and other.items_panel.hearts.toolTip() == "4 hearts"
     QTest.mouseClick(panel.hearts, right)
     QTest.mouseClick(panel.hearts, right)
-    assert hearts_held(window.progress.items) == 3
+    assert hearts_held(window.tracker.progress.items) == 3
 
 
 def picture_in_cell(name):
@@ -216,13 +216,13 @@ def picture_in_cell(name):
 
 
 def test_the_tab_closes_the_panel_in_every_tab_and_it_stays_in_its_corner(window):
-    window.set_held(frozenset({"Hammer"}), {})
+    window.tracker.set_held(frozenset({"Hammer"}), {})
     page, other = window.pages["Eastern_Palace"], window.pages["Desert_Palace"]
     assert not page.items_panel.body.isHidden()
 
     page.items_panel.tab.click()
     assert page.items_panel.body.isHidden() and other.items_panel.body.isHidden()
-    assert window.settings["show_items"] is False
+    assert window.tracker.settings["show_items"] is False
     # Only the tab is left, still in the corner
     assert not page.items_panel.isHidden()
     assert page.items_panel.geometry().bottomRight() == page.view.rect().bottomRight()

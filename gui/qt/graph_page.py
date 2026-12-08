@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import math
 import time
 from collections import Counter, deque
-from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -44,67 +44,26 @@ from PySide6.QtWidgets import (
 from data.doors_data import mandatory_tiles
 from data.doors_sprite_data import ITEM_SHEET_PATH, POT_PATH, REACHABLE
 from data.room_bounds import room_bounds
-from data.worlds_data import World
-from gui.Doors import bosses, kill_rooms
-from gui.Doors.checks import Drop
-from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, LOBBY_REACH, THUMB, Edge, EnemySpot, GraphModel, TileState
+from gui.Doors import bosses, drawing, kill_rooms
+from gui.Doors.drawing import BOSS_SIZE, COUNT_SIZE, one_way
+from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, Edge, EnemySpot, GraphModel
 from gui.Doors.layout import LINK_GAP
 from gui.Doors.logic import ZELDA_DELIVERED
-from gui.Doors.rooms import (
-    DOORS,
-    DUNGEON_BACKGROUNDS,
-    INTERIOR_DOORS,
-    WHOLE,
-    EdgeKind,
-    Node,
-    Tile,
-    door_direction,
-    door_vector,
-    entrance_only,
-    supertile,
-)
+from gui.Doors.rooms import DUNGEON_BACKGROUNDS, INTERIOR_DOORS, WHOLE, EdgeKind, Node, Tile, door_vector, entrance_only, supertile
+from gui.Doors.style import BACKGROUND, DOOR_RADIUS, DOOR_SELECTED, DOOR_STYLES, EDGE_FADED, OUTLINE, PLAYER, dungeon_colour, lighten
 from gui.qt.items_panel import BIG_KEY_PICTURE, ITEMS, PICTURE_NAMES, ItemsPanel, picture
-from gui.qt.style import (
-    BACKGROUND,
-    BLOCKED,
-    CHECK_COLLECTED,
-    CHECK_STYLES,
-    DOOR_RADIUS,
-    DOOR_SELECTED,
-    DOOR_STYLES,
-    DROP_COLOUR,
-    EDGE_FADED,
-    OUTLINE,
-    PLATE,
-    PLATE_BLOCKED,
-    PLATE_NA,
-    PLAYER,
-    WARP_COLOUR,
-    dungeon_colour,
-    lighten,
-    link_colours,
-)
 
 if TYPE_CHECKING:
     from DoorsTracker import MainWindow
+    from gui.Doors.tracker import DungeonMap
 
 MIN_ZOOM, MAX_ZOOM = 0.1, 8.0
-# Settings that are attributes of the model: setting -> attribute
-MODEL_OPTIONS = {
-    "show_all_doors": "show_all_doors",
-    "auto_join": "auto_join",
-    "repulsion": "repulsion",
-    "spacing": "spacing",
-    "dead_end_pull": "leaf_pull",
-}
 WORLD = 1_000_000  # scene half-extent
 PLAYER_HEAD = 16.0  # side of the player's head, world units: one for each of its pixels
 CHECK_EDGE = 1.5  # how much of the square shows round a picture in it
 POT_EDGE = 2.0  # and round a pot
 KEY_PICTURES = {"enemy": "Small Key", "big key": BIG_KEY_PICTURE}  # a dropped key's kind -> the randomizer's picture
-BOSS_SIZE = 12.0  # side of a boss room's boss
 PLATE_EDGE = 0.75  # how much of its plate shows round a boss, or one of a kill room's enemies
-COUNT_SIZE = 6  # height of a room's counts of pots and enemies
 # Drawing order of the scene's items, bottom to top. Items with the same value stack in the order they were added.
 # Z_DOORS is one DoorsItem per node; its child items draw over it: the icons on its doors, then its counts
 Z_REACH, Z_ROOM, Z_LABEL, Z_LINK, Z_LINK_STRONG, Z_DOORS, Z_PLAYER, Z_RUBBER = 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4
@@ -136,6 +95,16 @@ class Press:
     pos: QPointF  # last mouse position, in view pixels
     node: Node | None = None  # what dragging moves; None pans the view
     moved: bool = False
+
+
+@contextlib.contextmanager
+def wait_cursor():
+    """Show the wait cursor while this is open: laying out a big map can take a few seconds."""
+    QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+    try:
+        yield
+    finally:
+        QApplication.restoreOverrideCursor()
 
 
 def question_mark() -> QPixmap:
@@ -173,10 +142,11 @@ def draw_pixel_art(painter: QPainter, target: QRectF, picture: QPixmap) -> None:
     painter.drawPixmap(target, _enlarged[key], QRectF(_enlarged[key].rect()))
 
 
-def draw_plate(painter: QPainter, x: float, y: float, side: float, fill: str, blocked: bool, picture: QPixmap | None) -> None:
+def draw_plate(painter: QPainter, x: float, y: float, side: float, colours: tuple[str, str], picture: QPixmap | None) -> None:
     """Draw a square plate with its middle at (x, y), and a picture on it: as big as fits inside the plate's
-    edge, in the picture's own shape. blocked: its edge is red, for what the player's items do not get past."""
-    painter.setPen(QPen(QColor(BLOCKED if blocked else OUTLINE), 1))
+    edge, in the picture's own shape. colours: (fill, edge)."""
+    fill, edge = colours
+    painter.setPen(QPen(QColor(edge), 1))
     painter.setBrush(QColor(fill))
     painter.drawRect(QRectF(x - side / 2, y - side / 2, side, side))
     if picture is not None:
@@ -376,7 +346,7 @@ class RoomItem(QGraphicsItem):
         painter.setPen(QPen(self.colour, 2))
         painter.drawPath(self.outline)
 
-        if lod * 11 >= 5 and self.page.top.settings["labels"]:
+        if lod * 11 >= 5 and self.page.settings["labels"]:
             font = QFont()
             font.setPixelSize(11)
             font.setBold(True)
@@ -540,7 +510,7 @@ class DoorsItem(QGraphicsItem):
         # What is on the node whatever the player holds. What goes by the items held is asked at each drawing,
         # as they change without the map being rebuilt: the colours, and which enemies are shown
         self.dots = page.model.door_dots(node)
-        self.checks = page.model.check_spots(node) if page.top.settings["show_checks"] else []
+        self.checks = page.model.check_spots(node) if page.settings["show_checks"] else []
         self.bosses = page.model.boss_spots(node)
         self.setZValue(Z_DOORS)
         # Hit shape is the dots only
@@ -557,26 +527,9 @@ class DoorsItem(QGraphicsItem):
         """The kill room enemies drawn here. Asked each time, as which are shown goes by the items held."""
         return self.page.model.enemy_spots(self.node)
 
-    def counts(self) -> list[tuple[str, QRectF, list[Drop]]]:
-        """The room's counts of what is still to be had: (kind, where its picture and number are drawn, what it
-        counts) for its enemies and for its pots.
-
-        They are in the bottom left corner of the room's lowest piece, as a room is not always a rectangle, with
-        the pots over the enemies: side by side they reach under a door in the wall.
-        """
-        page = self.page
-        if not page.top.settings["show_checks"]:
-            return []
-        left = page.model.drops_on(self.node, page.top.drops_left(self.node.tile))
-        if not left:
-            return []
-        x, _top, _right, bottom = max(page.model.pieces(self.node), key=lambda piece: (piece[3], -piece[0]))
-        found = []
-        for kind in ("enemy", "pot"):
-            mine = [drop for drop in left if drop.kind == kind]
-            if mine:
-                found.append((kind, QRectF(x + 3, bottom - 3 - (COUNT_SIZE + 1) * len(found) - COUNT_SIZE, COUNT_SIZE * 3, COUNT_SIZE), mine))
-        return found
+    def counts(self) -> list[tuple[drawing.Count, QRectF]]:
+        """The room's counts of what is still to be had, and where each one's picture and number are drawn."""
+        return [(count, QRectF(count.x, count.y, COUNT_SIZE * 3, COUNT_SIZE)) for count in self.page.dungeon.counts(self.node)]
 
     def paint(self, painter, option, widget=None):
         page = self.page
@@ -584,7 +537,7 @@ class DoorsItem(QGraphicsItem):
         # hollow when the map does not lead to it yet, grey once collected
         half = CHECK_SIZE / 2
         for check in self.checks:
-            style = CHECK_COLLECTED if check.name in page.model.progress.collected else CHECK_STYLES[page.model.check_state(check.name)]
+            style = drawing.check_style(page.model, check.name)
             painter.setPen(QPen(QColor(style.outline), 1.5))
             painter.setBrush(QColor(style.fill))
             painter.drawRect(QRectF(check.x - half, check.y - half, CHECK_SIZE, CHECK_SIZE))
@@ -603,8 +556,7 @@ class DoorsItem(QGraphicsItem):
         half = BOSS_SIZE / 2
         for boss in self.bosses:
             shown = page.assets.boss(boss.boss) if boss.boss else page.assets.icon("Skull")
-            beaten = page.model.can_beat_boss(boss.tile)
-            draw_plate(painter, boss.x, boss.y, BOSS_SIZE, PLATE if beaten else PLATE_BLOCKED, not beaten, shown)
+            draw_plate(painter, boss.x, boss.y, BOSS_SIZE, drawing.boss_plate(page.model, boss), shown)
             if not boss.boss:
                 corner = QRectF(boss.x + half - 6, boss.y - half, 6, 7)
                 font = QFont()
@@ -617,15 +569,13 @@ class DoorsItem(QGraphicsItem):
                     painter.drawText(corner.translated(dx, dy), Qt.AlignmentFlag.AlignCenter, "?")
         # A kill room's enemies
         for enemy in self.enemies:
-            killed = enemy.number not in page.model.unkilled(enemy.room)
             # Its picture, or a question mark until it is picked. Nothing for one that need not be killed
             shown = page.assets.enemy(enemy.picture) if enemy.picture else page.assets.icon(REACHABLE) if enemy.kind is None else None
-            fill = PLATE_NA if enemy.kind == kill_rooms.NA else PLATE if killed else PLATE_BLOCKED
-            draw_plate(painter, enemy.x, enemy.y, ENEMY_SIZE, fill, not killed, shown)
+            draw_plate(painter, enemy.x, enemy.y, ENEMY_SIZE, drawing.enemy_plate(page.model, enemy), shown)
         for dot in self.dots:
             style = DOOR_STYLES[page.model.door_state(dot.door)]
             fill, edge, radius, outline = style.fill, style.edge, DOOR_RADIUS * style.scale, style.outline
-            if dot.door == page.selected_door:
+            if dot.door == page.dungeon.selected_door:
                 fill, edge, radius, outline = DOOR_SELECTED, OUTLINE, DOOR_RADIUS + 1, 2
             if dot.door == page.hot_door:
                 # Under the mouse: same colours, drawn larger with a thicker outline
@@ -660,15 +610,15 @@ class CountsItem(QGraphicsItem):
         font.setPixelSize(COUNT_SIZE)
         font.setBold(True)
         painter.setFont(font)
-        for kind, box, left in counts:
-            shown = assets.pot() if kind == "pot" else assets.icon("Skull")
+        for count, box in counts:
+            shown = assets.pot() if count.kind == "pot" else assets.icon("Skull")
             assert shown is not None  # the sheet has a skull
             draw_pixel_art(painter, QRectF(box.left(), box.top(), COUNT_SIZE, COUNT_SIZE), shown)
             # White on a black edge, to read over the room
             for dx, dy, colour in ((0.5, 0.5, "black"), (-0.5, -0.5, "black"), (0.5, -0.5, "black"), (-0.5, 0.5, "black"), (0, 0, "white")):
                 painter.setPen(QColor(colour))
                 number = box.adjusted(COUNT_SIZE + 1 + dx, dy, dx, dy)
-                painter.drawText(number, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(len(left)))
+                painter.drawText(number, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, str(len(count.drops)))
 
 
 class PlayerItem(QGraphicsItem):
@@ -703,26 +653,16 @@ class PlayerItem(QGraphicsItem):
 class IconItem(QGraphicsItem):
     """Icon on a door: an annotation or a lobby entrance."""
 
-    def __init__(
-        self,
-        parent: QGraphicsItem,
-        page: GraphPage,
-        door: str,
-        x: float,
-        y: float,
-        icon: str,
-        lobby: str | None = None,
-        direction: tuple[int, int] = (0, 1),
-    ):
+    def __init__(self, parent: QGraphicsItem, page: GraphPage, icon: drawing.DoorIcon):
         super().__init__(parent)
         self.page = page
-        self.door = door
-        self.hit = Hit(icon=door)
-        self.icon = page.assets.icon(icon)
-        self.lobby = lobby
-        self.origin = QPointF(x, y)
-        self.direction = direction
-        self.spot = QPointF(x + direction[0] * LOBBY_REACH, y + direction[1] * LOBBY_REACH) if lobby else QPointF(x, y)
+        self.door = icon.door
+        self.hit = Hit(icon=icon.door)
+        self.icon = page.assets.icon(icon.picture)
+        self.lobby = icon.lobby
+        self.name_below = icon.name_below
+        self.origin = QPointF(icon.door_x, icon.door_y)
+        self.spot = QPointF(icon.x, icon.y)
 
     def boundingRect(self):
         rect = QRectF(self.spot.x() - 60, self.spot.y() - 30, 120, 60)
@@ -761,51 +701,25 @@ class IconItem(QGraphicsItem):
                 painter.setFont(font)
                 # Text colour chosen for contrast with the tab background
                 painter.setPen(self.page.text_colour)
-                below = self.direction[1] >= 0
-                text_rect = QRectF(self.spot.x() - 60, self.spot.y() + (12 if below else -26), 120, 14)
+                text_rect = QRectF(self.spot.x() - 60, self.spot.y() + (12 if self.name_below else -26), 120, 14)
                 painter.drawText(text_rect, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, self.lobby.replace("_", " "))
 
 
-def one_way(model: GraphModel, edge: Edge) -> tuple[str, str] | None:
-    """(from, to) for an edge that is only gone through one way; None for one gone through both ways."""
-    a, b = edge.a, edge.b
-    if edge.kind in (EdgeKind.WARP, EdgeKind.HOLE, EdgeKind.DROP):
-        if edge.both_ways:
-            return None
-    elif edge.kind is EdgeKind.INTERIOR:
-        return None
-    elif not model.decoupled() and (door_vector(a) is not None or "Stairs" in a or "Ladder" in a):
-        return None
-    # A tracked drop can be stored either way round: it goes from the pit to the landing
-    backwards = not model.decoupled() and door_direction(a) == "Up" and door_direction(b) == "Dn"
-    return (b, a) if backwards else (a, b)
-
-
 class LinkItem(QGraphicsPathItem):
-    """A link, interior connection, drop or warp between two doors."""
+    """A link, interior connection, drop or warp between two doors. It is made anew whenever the map's data changes,
+    and its path is redrawn every time either room moves."""
 
-    def __init__(self, page: GraphPage, edge: Edge, colour: str):
+    def __init__(self, page: GraphPage, line: drawing.Line):
         super().__init__()
         self.page = page
-        self.edge = edge
-        self.hit = Hit(edge=edge)
-        self.interior = edge.kind is EdgeKind.INTERIOR
-        self.dashed = edge.kind is EdgeKind.WARP
-        self.colour = QColor("#222") if self.interior else QColor(colour)
+        self.line = line
+        self.edge = line.edge
+        self.hit = Hit(edge=line.edge)
+        self.interior = line.edge.kind is EdgeKind.INTERIOR
+        self.dashed = line.edge.kind is EdgeKind.WARP
+        self.colour = QColor(line.colour)
         self.arrow = None
-        # Worked out once: a link is made anew whenever the map's data changes, and its path is redrawn
-        # every time either room moves
-        model = page.model
-        a, b = edge.a, edge.b
-        self.node_a, self.node_b = model.rooms.node(a), model.rooms.node(b)
-        self.offset_a, self.offset_b = model.port_offset(a), model.port_offset(b)
-        self.facing_a = door_vector(a) if not model.is_hidden_dark(self.node_a.tile) else None
-        self.facing_b = door_vector(b) if not model.is_hidden_dark(self.node_b.tile) else None
-        self.same_block = model.blocks.root.get(self.node_a) == model.blocks.root.get(self.node_b)
-        self.joined = edge.link in model.blocks.joined
-        way = one_way(model, edge)
-        self.one_way = way is not None
-        self.backwards = way == (b, a)  # the arrow's head is at a
+        self.backwards = line.one_way == (line.edge.b, line.edge.a)  # the arrow's head is at a
         self.setZValue(Z_LINK)
         self.set_state(faded=False, strong=False)
         self.update_path()
@@ -826,23 +740,21 @@ class LinkItem(QGraphicsPathItem):
         self.setZValue(Z_LINK_STRONG if strong else Z_LINK)
 
     def update_path(self):
-        pos = self.page.model.pos
-        ax, ay = pos[self.node_a][0] + self.offset_a[0], pos[self.node_a][1] + self.offset_a[1]
-        bx, by = pos[self.node_b][0] + self.offset_b[0], pos[self.node_b][1] + self.offset_b[1]
+        pos, line = self.page.model.pos, self.line
+        ax, ay = pos[line.node_a][0] + line.offset_a[0], pos[line.node_a][1] + line.offset_a[1]
+        bx, by = pos[line.node_b][0] + line.offset_b[0], pos[line.node_b][1] + line.offset_b[1]
         dist = math.hypot(bx - ax, by - ay)
         reach = min(60.0, dist / 2.2)
-        if self.node_a == self.node_b:
+        if line.node_a == line.node_b:
             reach = max(reach, 30.0)
-        da, db = self.facing_a, self.facing_b
+        da, db = line.facing_a, line.facing_b
         path = QPainterPath(QPointF(ax, ay))
         # Control points out from each door that faces a direction
         c1 = QPointF(ax + da[0] * reach, ay + da[1] * reach) if da else None
         c2 = QPointF(bx + db[0] * reach, by + db[1] * reach) if db else None
         end = QPointF(bx, by)
         if c1 is not None and c2 is not None:
-            if self.same_block and not self.interior and not self.joined and dist > 1:
-                # Same block: the plain curve would be a straight line, so bow it sideways. Not across a joined
-                # doorway, where the two doors meet
+            if line.bowed and dist > 1:
                 px, py = -(by - ay) / dist, (bx - ax) / dist
                 if py < 0 or (py == 0 and px < 0):
                     px, py = -px, -py
@@ -858,7 +770,7 @@ class LinkItem(QGraphicsPathItem):
             path.lineTo(end)
         self.setPath(path)
 
-        if self.one_way:
+        if line.one_way is not None:
             tip_x, tip_y = (ax, ay) if self.backwards else (bx, by)
             tail = path.pointAtPercent(0.08 if self.backwards else 0.92) if dist > 1 else QPointF(bx, by)
             angle = math.atan2(tip_y - tail.y(), tip_x - tail.x())
@@ -899,7 +811,7 @@ class GraphView(QGraphicsView):
         self.setTransformationAnchor(QGraphicsView.ViewportAnchor.NoAnchor)
         self.setResizeAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
         self.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform | QPainter.RenderHint.TextAntialiasing)
-        self.setBackgroundBrush(QColor(DUNGEON_BACKGROUNDS.get(page.dungeon_name, BACKGROUND)))
+        self.setBackgroundBrush(QColor(DUNGEON_BACKGROUNDS.get(page.dungeon.name, BACKGROUND)))
         self.setFrameShape(QGraphicsView.Shape.NoFrame)
         self.setDragMode(QGraphicsView.DragMode.NoDrag)
         self.gl = False
@@ -940,7 +852,7 @@ class GraphView(QGraphicsView):
         # centerOn rounds to whole pixels; correct the remainder
         centre = self.mapToScene(self.viewport().rect().center())
         self.translate(centre.x() - x, centre.y() - y)
-        self.page.top.map_changed()
+        self.page.dungeon.move_camera(x, y, zoom)
 
     def zoom_at(self, view_pos, factor):
         """Zoom about a viewport point."""
@@ -949,11 +861,11 @@ class GraphView(QGraphicsView):
         self.scale(factor, factor)
         after = self.mapToScene(view_pos)
         self.translate(after.x() - before.x(), after.y() - before.y())
-        self.page.top.map_changed()
+        self.page.dungeon.move_camera(*self.camera())
 
     def pan(self, dx, dy):
         self.translate(dx / self.zoom(), dy / self.zoom())
-        self.page.top.map_changed()
+        self.page.dungeon.move_camera(*self.camera())
 
     def fit(self, bounds):
         x0, y0, x1, y1 = bounds
@@ -1001,7 +913,7 @@ class GraphView(QGraphicsView):
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
-            self.page.cancel_selection()
+            self.page.dungeon.cancel_link()
         else:
             super().keyPressEvent(event)
 
@@ -1011,21 +923,19 @@ class GraphView(QGraphicsView):
 
 
 class GraphPage(QWidget):
-    """One dungeon tab: view and input handling."""
+    """One dungeon tab: draws a DungeonMap, and passes on what the mouse does to it."""
 
-    def __init__(self, top: MainWindow, tab_world: World, assets: Assets, use_gl: bool = True):
+    def __init__(self, top: MainWindow, dungeon: DungeonMap, assets: Assets, use_gl: bool = True):
         super().__init__()
         self.top = top
-        self.tab_world = tab_world
+        self.dungeon = dungeon
+        self.tracker = dungeon.tracker
+        self.settings = dungeon.tracker.settings
+        self.model: GraphModel = dungeon.model
         self.assets = assets
-        self.model = GraphModel(tab_world, top.settings, top.progress)
-        for name, attribute in MODEL_OPTIONS.items():
-            setattr(self.model, attribute, top.settings[name])
-        self.dungeon_name = self.model.dungeon_name
 
-        background = QColor(DUNGEON_BACKGROUNDS.get(self.dungeon_name, BACKGROUND))
+        background = QColor(DUNGEON_BACKGROUNDS.get(dungeon.name, BACKGROUND))
         self.text_colour = QColor("#111") if background.lightness() > 150 else QColor("white")
-        self.selected_door: str | None = None  # first door of a link being made
         self.hot_door: str | None = None  # door under the mouse
         self._tip = ""  # what is popped up by the mouse; see set_hover
         self._tip_timer = QTimer(self)
@@ -1042,9 +952,8 @@ class GraphPage(QWidget):
         self._reach: ReachItem | None = None
         self._rubber: QGraphicsLineItem | None = None
         self._player: PlayerItem | None = None  # made anew by rebuild, like every scene item
-        self._needs_fit = True
+        self._player_node: Node | None = None  # where the player was at the last player_moved
         self._settling_size = False
-        self._forces_stale = False  # a force setting changed while this tab was hidden
 
         self.scene = QGraphicsScene(self)
         self.scene.setItemIndexMethod(QGraphicsScene.ItemIndexMethod.NoIndex)
@@ -1052,10 +961,10 @@ class GraphPage(QWidget):
 
         self.status = top.status
         # The items held, over the bottom right corner of the map. Its tab opens and closes it in every tab
-        self.items_panel = ItemsPanel(self.view, top.progress, self._items_tab_clicked, top.set_held)
-        self.items_panel.set_open(top.settings["show_items"])
+        self.items_panel = ItemsPanel(self.view, self.tracker.progress, self._items_tab_clicked, self.tracker.set_held)
+        self.items_panel.set_open(self.settings["show_items"])
         # Only a standard seed has Zelda to deliver
-        self.items_panel.show_slot(ZELDA_DELIVERED, top.settings["mode"] == "standard")
+        self.items_panel.show_slot(ZELDA_DELIVERED, self.settings["mode"] == "standard")
         self._place_items_panel()
         # The View panel's FPS box. The readout is in the row above the tabs: a widget over the map makes the map
         # redraw whenever it changes, which would add to the count
@@ -1064,7 +973,7 @@ class GraphPage(QWidget):
         self._fps_timer = QTimer(self)
         self._fps_timer.setInterval(250)
         self._fps_timer.timeout.connect(self._show_fps)
-        if top.settings["show_fps"]:
+        if self.settings["show_fps"]:
             self._fps_timer.start()
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1073,7 +982,7 @@ class GraphPage(QWidget):
         self.timer = QTimer(self)
         self.timer.setInterval(15)
         self.timer.timeout.connect(self._tick)
-        if top.settings["simulate"]:
+        if self.settings["simulate"]:
             self.timer.start()
         self.rebuild()
 
@@ -1081,7 +990,7 @@ class GraphPage(QWidget):
 
     def frame_drawn(self, milliseconds: float) -> None:
         """The view has drawn the map once, in this long."""
-        if self.top.settings["show_fps"]:
+        if self.settings["show_fps"]:
             self._frames.append(time.perf_counter())
             self._draw_ms = milliseconds
 
@@ -1096,10 +1005,8 @@ class GraphPage(QWidget):
     # ------------------------------------------------------------------ options
 
     def option_changed(self, name: str) -> None:
-        """Act on a setting the window has just changed."""
-        value = self.top.settings[name]
-        if name in MODEL_OPTIONS:
-            setattr(self.model, MODEL_OPTIONS[name], value)
+        """Show a setting's new value. What it does to the map is the DungeonMap's to do."""
+        value = self.settings[name]
         if name == "labels":
             for label in self._labels.values():
                 label.setVisible(value)
@@ -1109,7 +1016,8 @@ class GraphPage(QWidget):
             self._place_items_panel()
         elif name == "mode":
             self.items_panel.show_slot(ZELDA_DELIVERED, value == "standard")
-            self.redraw_canvas()
+        elif name == "show_checks":
+            self.rebuild()
         elif name == "show_repulsion":
             if self._reach is not None:
                 self._reach.setVisible(value)
@@ -1120,32 +1028,11 @@ class GraphPage(QWidget):
                 self.timer.start()
             else:
                 self.timer.stop()
-        elif name in ("spacing", "dead_end_pull", "repulsion"):
-            if self.isVisible():
-                self._forces_changed()
-            else:
-                # Settled when the tab is next shown, not on every step of a slider
-                self._forces_stale = True
-        elif name in ("auto_join", "trim_rooms", "split_rooms"):
-            # These change which blocks there are, or their shapes
-            self.relayout()
         elif name == "show_fps":
             if value:
                 self._fps_timer.start()
             else:
                 self._fps_timer.stop()
-        elif name != "follow_player":
-            self.redraw_canvas()
-
-    def _forces_changed(self):
-        """Settle now unless the simulation is running."""
-        self._forces_stale = False
-        if not self.top.settings["simulate"]:
-            self.model.settle(150)
-            self.update_positions()
-        # The reach changed even if no room moved
-        self._refresh_reach()
-        self.top.map_changed()
 
     def _tick(self):
         if not self.isVisible():
@@ -1160,7 +1047,7 @@ class GraphPage(QWidget):
         model = self.model
         self.scene.clear()
         self._reach = ReachItem(self)
-        self._reach.setVisible(self.top.settings["show_repulsion"])
+        self._reach.setVisible(self.settings["show_repulsion"])
         self.scene.addItem(self._reach)
         self._rooms, self._doors, self._links = {}, {}, []
         self._drawn_at = {}
@@ -1169,7 +1056,6 @@ class GraphPage(QWidget):
         self._focus = None
         self.hot_door = None
 
-        lobbies = {x.door: x.lobby for x in model.lobby_doors}
         for node in model.nodes():
             room = RoomItem(self, node)
             doors = DoorsItem(self, node)
@@ -1179,49 +1065,25 @@ class GraphPage(QWidget):
             self._doors[node] = doors
             if not room.compact:
                 label = LabelItem(room)
-                label.setVisible(self.top.settings["labels"])
+                label.setVisible(self.settings["labels"])
                 self.scene.addItem(label)
                 self._labels[node] = label
 
-        for door, icon in model.special_doors.items():
-            if door not in DOORS:
-                continue  # a file can name doors this version does not know
-            node = self.model.rooms.node(door)
-            if node not in self._doors:
-                continue
-            x, y = model.port_offset(door)
-            if door in lobbies:
-                direction = model.lobby_direction(door)
-                lobby = lobbies[door]
-                picture = "Drop" if "Drop" in lobby or "Drop" in door else lobby
-                IconItem(self._doors[node], self, door, x, y, picture, lobby=lobby, direction=direction)
-            else:
-                IconItem(self._doors[node], self, door, x, y, icon)
+        for icon in drawing.door_icons(model):
+            IconItem(self._doors[icon.node], self, icon)
         for doors in self._doors.values():
             CountsItem(doors)
         self._player = PlayerItem(self)
         self.scene.addItem(self._player)
 
-        colours = dict(zip(model.door_links, link_colours(len(model.door_links))))
-        for edge in model.edges():
-            if edge.kind is EdgeKind.WARP:
-                colour = WARP_COLOUR
-            elif edge.kind in (EdgeKind.DROP, EdgeKind.HOLE):
-                colour = DROP_COLOUR
-            elif edge.link in model.blocks.joined:
-                colour = "white"
-            elif edge.link is not None:
-                colour = colours[edge.link]
-            else:
-                colour = "#222"
-            link = LinkItem(self, edge, colour)
+        for line in drawing.lines(model):
+            link = LinkItem(self, line)
             self.scene.addItem(link)
             self._links.append(link)
 
         self.update_positions(links=False)
-        if self._needs_fit and model.pos and self.view.viewport().width() > 50 and self.isVisible():
+        if self.dungeon.camera is None and model.pos and self.view.viewport().width() > 50 and self.isVisible():
             self.fit_view()
-        self.top.map_changed()
 
     def _place_player(self) -> None:
         """Move the player marker to where the model has the player. Hidden when there is no player, or the
@@ -1254,24 +1116,22 @@ class GraphPage(QWidget):
         self._place_player()
         if links:
             for link in self._links:
-                if link.node_a in moved or link.node_b in moved:
+                if link.line.node_a in moved or link.line.node_b in moved:
                     link.update_path()
         if moved:
             self._refresh_reach()
-        if self._rubber is not None and self.selected_door:
+        if self._rubber is not None and self.dungeon.selected_door:
             line = self._rubber.line()
-            start = model.port(self.selected_door)
+            start = model.port(self.dungeon.selected_door)
             self._rubber.setLine(start[0], start[1], line.x2(), line.y2())
 
     def fit_view(self):
-        self._needs_fit = False
         self.view.fit(self.model.bounds())
 
     def showEvent(self, event):
         super().showEvent(event)
-        if self._forces_stale:
-            self._forces_changed()
-        if self._needs_fit and self.model.pos:
+        self.tracker.show(self.dungeon.name)
+        if self.dungeon.camera is None and self.model.pos:
             # A tab not yet shown has no real size: refit on resize until the user moves the camera
             self._settling_size = True
             self.fit_view()
@@ -1285,15 +1145,43 @@ class GraphPage(QWidget):
         if self._settling_size and self.model.pos:
             self.fit_view()
 
+    def map_replaced(self) -> None:
+        """The map is another one, with its own camera. With none, rebuild fits it in view once the tab is shown."""
+        self.rebuild()
+        if self.dungeon.camera is not None:
+            self._settling_size = False  # the next resize would fit the map in place of this camera
+            self.view.set_camera(*self.dungeon.camera)
+
+    def rooms_moved(self) -> None:
+        self.update_positions()
+        # What pushes a block can change even if no room moved
+        self._refresh_reach()
+
+    def player_moved(self) -> None:
+        model, node = self.model, self.model.player.node if self.model.player else None
+        previous, self._player_node = self._player_node, node
+        for room in {previous, node}:
+            if room in self._rooms:
+                self._rooms[room].update()
+        self._place_player()
+        if node is not None and node != previous and self.settings["follow_player"] and node in model.pos:
+            # Follow player: recentre when the room is not fully visible
+            cx, cy, zoom = self.view.camera()
+            size = self.view.viewport().size()
+            px, py = model.pos[node]
+            if (
+                abs(px - cx) > size.width() / 2 / zoom - THUMB / 2 - 20
+                or abs(py - cy) > size.height() / 2 / zoom - THUMB / 2 - 20
+            ):
+                self.view.set_camera(px, py, zoom)
+
     def held_changed(self) -> None:
-        """The items or small keys in the model's progress changed."""
-        self.model.held_changed()
         self.items_panel.held_changed()
         self._place_items_panel()
         self.scene.update()
 
     def _items_tab_clicked(self, is_open: bool) -> None:
-        self.top.set_option("show_items", is_open)
+        self.tracker.set_option("show_items", is_open)
 
     def _place_items_panel(self) -> None:
         """Keep the items panel in the bottom right corner of the map."""
@@ -1301,19 +1189,8 @@ class GraphPage(QWidget):
         panel.move(self.view.width() - panel.width(), self.view.height() - panel.height())
 
     def relayout(self):
-        # Can take a few seconds on a big map
-        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
-        try:
-            no_map_before = self.model.relayout()
-        finally:
-            QApplication.restoreOverrideCursor()
-        self.rebuild()
-        if no_map_before:
-            self.fit_view()
-
-    def redraw_canvas(self):
-        self.model.update()
-        self.rebuild()
+        with wait_cursor():
+            self.dungeon.relayout()
 
     # ------------------------------------------------------------- hit testing
 
@@ -1372,9 +1249,9 @@ class GraphPage(QWidget):
             for boss in self._doors[hit.node].bosses:
                 if abs(scene_pos.x() - x - boss.x) <= BOSS_SIZE / 2 and abs(scene_pos.y() - y - boss.y) <= BOSS_SIZE / 2:
                     return Hit(node=hit.node, boss=boss.tile)
-            for kind, box, _left in self._doors[hit.node].counts():
+            for count, box in self._doors[hit.node].counts():
                 if box.contains(scene_pos.x() - x, scene_pos.y() - y):
-                    return Hit(node=hit.node, count=kind)
+                    return Hit(node=hit.node, count=count.kind)
         return hit
 
     # ------------------------------------------------------------------- mouse
@@ -1394,7 +1271,7 @@ class GraphPage(QWidget):
         node = self._node_of(hit, scene_pos)
         if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
             if node is not None:
-                self.set_pinned(node, node not in self.model.fixed)
+                self.dungeon.toggle_pinned(node)
             return
         self._press = Press(hit, event.position(), node)
 
@@ -1418,7 +1295,7 @@ class GraphPage(QWidget):
         press = self._press
         if press is None or not (event.buttons() & Qt.MouseButton.LeftButton):
             self.set_hover(self.hit_at(event))
-            if self.selected_door:
+            if self.dungeon.selected_door:
                 self._draw_rubber(self.view.mapToScene(event.position().toPoint()))
             return
         delta = event.position() - press.pos
@@ -1431,37 +1308,30 @@ class GraphPage(QWidget):
             self.view.pan(delta.x(), delta.y())
             return
         zoom = self.view.zoom()
-        self.model.drag(press.node, delta.x() / zoom, delta.y() / zoom)
-        self.update_positions()
-        self.top.map_changed()
+        self.dungeon.drag(press.node, delta.x() / zoom, delta.y() / zoom)
 
     def on_release(self, event):
         press, self._press = self._press, None
-        self.model.drop()
-        if press is not None and press.moved:
-            # The dropped block is no longer held
-            self._refresh_reach()
+        self.dungeon.drop()
         if press is None or event.button() != Qt.MouseButton.LeftButton or press.moved:
             return
         if press.hit.door is not None:
-            self._door_clicked(press.hit.door)
+            self.dungeon.click_door(press.hit.door)
         elif press.hit.check is not None:
             # A click collects and a right click takes it back, here as for the drops; see _context
-            self.top.set_collected(press.hit.check, True)
+            self.tracker.set_collected(press.hit.check, True)
         elif press.hit.boss is not None:
             # A click picks the room's boss and a right click takes that back; see _context
             boss = self.top.pick_boss()
             if boss:
-                self.model.set_boss(press.hit.boss, boss)
-                self.rebuild()
+                self.dungeon.set_boss(press.hit.boss, boss)
         elif press.hit.enemy is not None:
             self._enemy_clicked(press.hit.enemy, undo=False)
         elif press.hit.icon is not None and entrance_only(press.hit.icon):
             # A drop or the mirror route: the player can use it
-            self.model.set_entrance_used(press.hit.icon, True)
-            self.rebuild()
-        elif press.hit == Hit() and self.selected_door:
-            self.cancel_selection()
+            self.dungeon.set_entrance_used(press.hit.icon, True)
+        elif press.hit == Hit():
+            self.dungeon.cancel_link()
 
     def _enemy_clicked(self, enemy: tuple[str, int], undo: bool) -> None:
         """In a seed with enemies shuffled, a click on one of a kill room's enemies picks its kind, and a right
@@ -1470,8 +1340,7 @@ class GraphPage(QWidget):
             return
         kind = None if undo else self.top.pick_enemy()
         if undo or kind:
-            self.model.set_enemy(*enemy, kind)
-            self.rebuild()
+            self.dungeon.set_enemy(*enemy, kind)
 
     def on_double_click(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
@@ -1483,7 +1352,7 @@ class GraphPage(QWidget):
             door = hit.door
             if self.model.has_target(door) or door in INTERIOR_DOORS:
                 return
-            self.cancel_selection()
+            self.dungeon.cancel_link()
             x, y = self.model.port(door)
             direction = door_vector(door) or (1, 0)
             reach = THUMB / 2 + LINK_GAP
@@ -1491,42 +1360,11 @@ class GraphPage(QWidget):
         elif hit == Hit():
             self.add_tile_from_picker(scene_pos.x(), scene_pos.y())
 
-    def _door_clicked(self, door: str) -> None:
-        model = self.model
-        if door in INTERIOR_DOORS or door in model.lobby_door_names():
-            return
-        if self.selected_door is None:
-            if model.has_target(door) or model.unlinkable(door):
-                return
-            self._select(door)
-            self.rebuild()
-            return
-        if door == self.selected_door:
-            self.cancel_selection()
-            return
-        if (model.has_target(door) and not model.decoupled()) or not model.can_link(self.selected_door, door):
-            return
-        source = self.selected_door
-        self._select(None)
-        model.add_link(source, door)
-        self.rebuild()
-
-    def _select(self, door: str | None) -> None:
-        """Set the first door of a link being made, or None. While there is one the map shows every door."""
-        self.selected_door = door
-        self.model.linking = door is not None
-
-    def cancel_selection(self):
-        if self.selected_door is None:
-            return
-        self._select(None)
-        self.rebuild()
-
     def _draw_rubber(self, scene_pos: QPointF) -> None:
         """Draw the line from the door being linked to the mouse."""
-        if self.selected_door is None:
+        if self.dungeon.selected_door is None:
             return
-        start = self.model.port(self.selected_door)
+        start = self.model.port(self.dungeon.selected_door)
         if self._rubber is None:
             self._rubber = QGraphicsLineItem()
             self._rubber.setPen(QPen(QColor(DOOR_SELECTED), 2, Qt.PenStyle.DashLine))
@@ -1584,8 +1422,8 @@ class GraphPage(QWidget):
                 text = f"{hit.enemy[0]}: {kind or '?'}"
             elif hit.count is not None:
                 # What the count is counting, by name
-                (left,) = [left for kind, _box, left in self._doors[node].counts() if kind == hit.count]
-                named = Counter(drop.what for drop in left)
+                (counted,) = [count.drops for count in self.dungeon.counts(node) if count.kind == hit.count]
+                named = Counter(drop.what for drop in counted)
                 text = tip = ", ".join(name if count == 1 else f"{count} {name}" for name, count in named.items())
             elif model.is_hidden_dark(node.tile):
                 text = "Dark room"
@@ -1605,8 +1443,8 @@ class GraphPage(QWidget):
                 self._tip_timer.start()
             else:
                 self._tip_timer.stop()
-        if self.selected_door:
-            text = f"Linking {self.selected_door} — click another door (Esc to cancel)   {text}"
+        if self.dungeon.selected_door:
+            text = f"Linking {self.dungeon.selected_door} — click another door (Esc to cancel)   {text}"
         if text != self.status.text():
             self.status.setText(text)
         if self._press is None and focus != self._focus:
@@ -1621,89 +1459,61 @@ class GraphPage(QWidget):
     # ------------------------------------------------------------ other buttons
 
     def _middle(self, hit: Hit) -> None:
-        model = self.model
         if hit.edge is not None:
-            if hit.edge.link is None:
-                return
-            message = model.toggle_join(hit.edge.link)
-            if message:
-                self.status.setText(message)
-            else:
-                self.rebuild()
+            if hit.edge.link is not None:
+                error = self.dungeon.toggle_join(hit.edge.link)
+                if error:
+                    self.status.setText(error)
         elif hit.node is not None:
-            model.toggle_expanded(hit.node)
-            self.rebuild()
+            self.dungeon.toggle_expanded(hit.node)
 
     def _context(self, event, hit: Hit, scene_pos: QPointF) -> None:
-        model = self.model
+        model, dungeon = self.model, self.dungeon
         if hit.check is not None:
-            self.top.set_collected(hit.check, False)
+            self.tracker.set_collected(hit.check, False)
         elif hit.boss is not None:
-            model.set_boss(hit.boss, None)
-            self.rebuild()
+            dungeon.set_boss(hit.boss, None)
         elif hit.enemy is not None:
             self._enemy_clicked(hit.enemy, undo=True)
         elif hit.icon is not None and entrance_only(hit.icon):
-            model.set_entrance_used(hit.icon, False)
-            self.rebuild()
+            dungeon.set_entrance_used(hit.icon, False)
         elif hit.door is not None:
-            icon = self.top.pick_icon(self.tab_world, {lobby.lobby for lobby in model.lobby_doors})
+            icon = self.top.pick_icon(model.tab_world, {lobby.lobby for lobby in model.lobby_doors})
             if icon:
-                import data.doors_sprite_data as sprites
-
-                model.annotate(hit.door, icon, sprites.all_dungeon_lobbies)
-                self.rebuild()
+                dungeon.annotate(hit.door, icon)
         elif hit.edge is not None:
             if hit.edge.link is not None:
-                model.remove_link(hit.edge.link)
-                self.rebuild()
+                dungeon.remove_link(hit.edge.link)
         elif hit.icon is not None:
-            model.remove_annotation(hit.icon)
-            self.rebuild()
+            dungeon.remove_annotation(hit.icon)
         elif hit.node is not None:
             # The menus say what was chosen and this acts on it. An action is given no lambda to call: Qt would keep
             # one that holds this page alive, and the page and its window with it
             node = hit.node
             menu = QMenu(self)
-            pinned = node in model.fixed
-            pin = menu.addAction("Unpin" if pinned else "Pin in place")
+            pin = menu.addAction("Unpin" if node in model.fixed else "Pin in place")
             remove = None
-            if node.tile not in mandatory_tiles[self.tab_world]:
+            if node.tile not in mandatory_tiles[model.tab_world]:
                 menu.addSeparator()
                 remove = menu.addAction("Remove supertile…")
             chosen = menu.exec(event.globalPosition().toPoint())
             menu.deleteLater()
             if chosen is pin:
-                self.set_pinned(node, not pinned)
+                dungeon.toggle_pinned(node)
             elif chosen is not None and chosen is remove:
                 self.remove_tile(node.tile)
         else:
             menu = QMenu(self)
             menu.addAction("Fit to window", self.fit_view)
             menu.addAction("Re-layout", self.relayout)
-            menu.addAction("Unpin all", self.unpin_all)
+            unpin = menu.addAction("Unpin all")
             add = menu.addAction("Add supertile here…")
             chosen = menu.exec(event.globalPosition().toPoint())
             menu.deleteLater()
-            if chosen is add:
+            if chosen is unpin:
+                dungeon.unpin_all()
+            elif chosen is add:
                 self.add_tile_from_picker(scene_pos.x(), scene_pos.y())
-
-    def set_pinned(self, node: Node, pinned: bool) -> None:
-        self.model.set_pinned(node, pinned)
-        for member in self.model.blocks.of(node):
-            if member in self._rooms:
-                self._rooms[member].pinned = pinned
-                self._rooms[member].update()
-        self._refresh_reach()
-        self.top.map_changed()
-
-    def unpin_all(self):
-        self.model.unpin_all()
-        for room in self._rooms.values():
-            room.pinned = False
-            room.update()
-        self._refresh_reach()
-        self.top.map_changed()
 
     def _refresh_reach(self):
         if self._reach is not None and self._reach.isVisible():
@@ -1718,130 +1528,10 @@ class GraphPage(QWidget):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        if answer == QMessageBox.StandardButton.Yes and self.model.remove_tile(tile):
-            selected = DOORS.get(self.selected_door) if self.selected_door else None
-            if selected is not None and selected.tile == tile:
-                self.cancel_selection()
-            self.rebuild()
+        if answer == QMessageBox.StandardButton.Yes:
+            self.dungeon.remove_tile(tile)
 
     def add_tile_from_picker(self, x: float, y: float) -> None:
-        tile = self.top.pick_eg_tile(self)
-        if tile is None or tile in self.model.tiles:
-            return
-        # Added by hand: show it lit
-        self.model.add_tile(tile, has_been_lit=True, at=(x, y))
-        self.rebuild()
-
-    # ------------------------------------------------- called by the tracker
-
-    @property
-    def tiles(self) -> dict[Tile, TileState]:
-        return self.model.tiles
-
-    def init_page(self):
-        self.model.reset()
-        self._select(None)
-        self._needs_fit = True
-        self.rebuild()
-
-    def load_yaml(self, data):
-        had_positions = self.model.load(data)
-        self._select(None)
-        camera = data.get("camera")
-        self._needs_fit = not (camera and had_positions)
-        self.rebuild()
-        if camera and had_positions:
-            # Restore the saved camera
-            self.view.set_camera(float(camera[0]), float(camera[1]), float(camera[2]))
-
-    def return_connections(self):
-        data = self.model.save()
-        x, y, zoom = self.view.camera()
-        data["camera"] = [round(x, 1), round(y, 1), round(zoom, 4)]
-        return data
-
-    def auto_add_tile(self, tile: Tile, was_lit: bool = False, player: tuple[float, float] | None = None) -> None:
-        """Add a supertile the player entered. player=(x, y) within it."""
-        if self.model.add_tile(tile, has_been_lit=was_lit, player=player):
-            self.rebuild()
-
-    def auto_add_door_link(self, door: str | None, linked_door: str | None) -> None:
-        added = self.model.auto_add_door_link(door, linked_door)
-        self._arrived(linked_door, added)
-
-    def auto_add_lobby(self, door: str | None) -> None:
-        added = self.model.auto_add_lobby(door)
-        self._arrived(door, added)
-
-    def auto_dropped_in(self, tile: Tile, x: float, y: float) -> None:
-        """The player fell into the dungeon from outside and landed at (x, y) of a supertile."""
-        used = len(self.model.used_entrances)
-        self.model.dropped_in(tile, x, y)
-        if len(self.model.used_entrances) != used:
-            self.rebuild()
-
-    def _arrived(self, door: str | None, changed: bool) -> None:
-        """Tell the model which door the player entered by, then refresh."""
-        used = len(self.model.used_entrances)
-        if door is not None:
-            self.model.arrive(door)
-        # Coming in by a drop or the mirror route for the first time makes it a way in: its marker and the checks change
-        if changed or len(self.model.used_entrances) != used:
-            self.rebuild()
-        elif self.model.located is not None and self.model.located not in self._rooms:
-            self.redraw_canvas()
-        else:
-            # arrive() can move the player to another part of a split supertile
-            self._place_player()
-            self.scene.update()
-
-    def show_seed(self, links: list[tuple[str, str]], entrances: dict[str, str], marks: Mapping[str, str] | None = None) -> None:
-        """This tab's dungeon as the seed made it; see GraphModel.show_seed."""
-        self.model.show_seed(links, entrances, marks)
-        self._select(None)
-        self._needs_fit = True
-        self.rebuild()
-
-    def reveal_bosses(self, bosses: dict[Tile, str]) -> None:
-        """Give each boss room on this tab's map the seed's own boss; see GraphModel.reveal_bosses."""
-        self.model.reveal_bosses(bosses)
-        self.rebuild()
-
-    def auto_light_tile(self, tile: Tile) -> None:
-        """A dark supertile on the map has been seen lit."""
-        if self.model.light(tile):
-            self.rebuild()
-
-    def auto_draw_player(self, x: float, y: float, tile: Tile) -> None:
-        model = self.model
-        if tile not in model.tiles:
-            return
-        previous = model.player.node if model.player else None
-        node = model.move_player(tile, x, y)
-        if node is None:
-            return  # part not known yet; see GraphModel.locate
-        if node not in self._rooms:
-            self.redraw_canvas()  # newly shown part
-        for changed in {previous, node}:
-            if changed in self._rooms:
-                self._rooms[changed].update()
-        self._place_player()
-        if previous != node and self.top.settings["follow_player"] and node in model.pos:
-            # Follow player: recentre when the room is not fully visible
-            cx, cy, zoom = self.view.camera()
-            size = self.view.viewport().size()
-            px, py = model.pos[node]
-            if (
-                abs(px - cx) > size.width() / 2 / zoom - THUMB / 2 - 20
-                or abs(py - cy) > size.height() / 2 / zoom - THUMB / 2 - 20
-            ):
-                self.view.set_camera(px, py, zoom)
-
-    def clear_player(self) -> None:
-        model = self.model
-        if model.player is not None:
-            node = model.player.node
-            model.clear_player()
-            if node in self._rooms:
-                self._rooms[node].update()
-            self._place_player()
+        tile = self.top.pick_eg_tile(self.dungeon)
+        if tile is not None:
+            self.dungeon.add_tile(tile, x, y)

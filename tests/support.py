@@ -1,5 +1,8 @@
-"""Helpers for building maps in tests. Maps are built from the door tables, not from tracker files."""
+"""Helpers for building maps in tests, and a tracker with no window. Maps are built from the door tables, not from
+tracker files."""
 
+import argparse
+import asyncio
 import copy
 
 from PySide6.QtCore import QPointF
@@ -13,6 +16,7 @@ from gui.Doors.logic import Progress
 from gui.Doors.randomizer import doors_and_portals
 from gui.Doors.rooms import DOORS, INTERIOR_DOORS, SPLIT, SUPERTILES, supertile
 from gui.Doors.rules import check_regions
+from gui.Doors.tracker import Tracker
 
 # After gui.Doors, which makes the randomizer importable
 from ALttPDoorRandomizer.source.enemizer import Bossmizer  # noqa: E402
@@ -21,6 +25,76 @@ from ALttPDoorRandomizer.source.rom.DataTables import get_uw_enemy_table  # noqa
 OPPOSITE = {"No": "So", "So": "No", "Ea": "We", "We": "Ea"}
 # The pairs of doors joined both ways in the original game
 VANILLA = [*default_door_connections, *spiral_staircases, *straight_staircases, *open_edges, *ladders]
+
+
+class FakeUI:
+    """A tracker's UI that shows nothing. Questions get the answers given, in order."""
+
+    tracker: Tracker
+
+    def __init__(self, *answers):
+        self.answers = list(answers)
+        self.asked = []  # titles of the questions
+        self.warnings = []  # titles
+        self.save_delay = None  # seconds until the save that is waiting
+
+    async def ask(self, title, text, *answers, warning=False):
+        self.asked.append(title)
+        answer = self.answers.pop(0)
+        assert answer in answers
+        return answer
+
+    def warn(self, title, text):
+        self.warnings.append(title)
+
+    def select_dungeon(self, dungeon):
+        self.tracker.show(dungeon)
+
+    def save_after(self, seconds):
+        self.save_delay = seconds
+
+    def cancel_save(self):
+        self.save_delay = None
+
+    def start_task(self, work):
+        return asyncio.ensure_future(work)
+
+    def option_changed(self, name): ...
+    def autosave_changed(self): ...
+    def tracking_changed(self): ...
+    def devices_changed(self): ...
+    def map_changed(self, dungeon): ...
+    def map_replaced(self, dungeon): ...
+    def rooms_moved(self, dungeon): ...
+    def player_moved(self, dungeon): ...
+    def held_changed(self): ...
+    def repaint_maps(self): ...
+    def highlight_dungeon(self, dungeon): ...
+
+
+class MemoryStorage(dict):
+    """A tracker's storage: name -> text."""
+
+    def exists(self, name):
+        return name in self
+
+    def read(self, name):
+        if name not in self:
+            raise FileNotFoundError(name)
+        return self[name]
+
+    def write(self, name, text):
+        self[name] = text
+
+    def location(self, name):
+        return name
+
+
+def new_tracker(storage=None, answers=()):
+    """A tracker with a FakeUI. It does not autosave until start_autosave is called."""
+    ui = FakeUI(*answers)
+    ui.tracker = Tracker(ui, MemoryStorage() if storage is None else storage, argparse.Namespace(port=0, debug=False))
+    return ui.tracker
 
 
 class Image:

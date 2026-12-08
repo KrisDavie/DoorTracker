@@ -1,11 +1,11 @@
 """The Add supertile picker."""
 
-import DoorsTracker
 from gui.Doors.rooms import DOORLESS_ROOMS, SUPERTILES, Node
+from gui.qt.pickers import EgPicker
 
 
 def test_every_known_supertile_can_be_picked_and_drawn(window, app):
-    picker = DoorsTracker.EgPicker(window, window.assets, unavailable=set())
+    picker = EgPicker(window, window.assets, "Ice_Palace", unavailable=set())
     assert set(picker.buttons) == set(SUPERTILES)
     assert all(button.isEnabled() for button in picker.buttons.values())
 
@@ -15,7 +15,7 @@ def test_every_known_supertile_can_be_picked_and_drawn(window, app):
     assert picker.choice == fairy
 
     page = window.pages["Ice_Palace"]
-    window.pick_eg_tile = lambda page: fairy
+    window.pick_eg_tile = lambda dungeon: fairy
     page.add_tile_from_picker(0.0, 0.0)
     app.processEvents()
     assert Node(*fairy) in page._rooms
