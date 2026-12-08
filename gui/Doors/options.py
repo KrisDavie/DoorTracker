@@ -33,7 +33,7 @@ class Buttons:
 
 @dataclass(frozen=True)
 class Dropdown:
-    """A labelled dropdown that is not a setting: the window fills it and listens to it."""
+    """A labelled dropdown that does not just show a setting: the window fills it and listens to it."""
 
     name: str
     label: str
@@ -42,7 +42,7 @@ class Dropdown:
 
 @dataclass(frozen=True)
 class TickBox:
-    """A tick box that is not a setting: the window sets it and listens to it."""
+    """A tick box that does not just show a setting: the window sets it and listens to it."""
 
     name: str
     label: str
@@ -171,6 +171,8 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # it is opened: these are what the window starts with
     **seed_settings.DEFAULTS,
     # The Tracking panel
+    "tracking": True,  # as the user last set it, not whether it is running
+    "device": None,  # the one the user last picked
     "map_reveals": False,
     "compass_reveals": False,
     # No control, and a saved value is not read: no seed moves where a hole lands (link_doors_prep in the

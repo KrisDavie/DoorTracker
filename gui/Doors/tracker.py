@@ -383,12 +383,14 @@ class DungeonMap:
 class Tracker:
     """Has what sni_tracker.py needs from a window: see TrackerUI there."""
 
-    def __init__(self, ui: UI, storage: Storage, sni_args: argparse.Namespace):
-        """sni_args: the port SNI is on, and debug."""
+    def __init__(self, ui: UI, storage: Storage, sni_args: argparse.Namespace, track_by_default: bool = True):
+        """sni_args: the port SNI is on, and debug.
+        track_by_default: whether auto-tracking is on until the user first sets it.
+        """
         self.ui = ui
         self.storage = storage
         self.sni_args = sni_args
-        self.settings: dict[str, Any] = dict(DEFAULT_SETTINGS)  # shared with every map's model
+        self.settings: dict[str, Any] = DEFAULT_SETTINGS | {"tracking": track_by_default}  # shared with every map's model
         self._keep_settings = True  # False once they could not be written
         self._load_settings()
         # Read from the game, clicked, or loaded with the map. Kept in the tracker file
@@ -868,10 +870,27 @@ class Tracker:
             return LIGHT_READING
         return LIGHT_LOST if self.lost else LIGHT_WAITING
 
+    def set_tracking(self, on: bool) -> None:
+        """The user turned auto-tracking on or off, or on again to reconnect. Kept for the next launch."""
+        self.set_setting("tracking", on)
+        if on:
+            self.start_tracking()
+        else:
+            self.stop_tracking()
+
+    def pick_device(self, device: str) -> None:
+        """The user picked the device to read from. Kept for the next launch."""
+        self.set_setting("device", device)
+        self.start_tracking()
+
     def start_tracking(self, forced: bool = False, device: str | None = None) -> None:
-        """Start auto-tracking, again if it is on. device: the one to read from, if SNI lists it."""
+        """Start auto-tracking, again if it is on.
+
+        device: the one to read from, if SNI lists it. None for the one the user last picked.
+        """
         self.stop_tracking()
         self.status = "Connecting to SNI..."
+        device = device or self.settings["device"]
         self._task = self.ui.start_task(sni_tracker.sni_probe(self, self.sni_args, forced_autotrack=forced, device=device))
         self._task.add_done_callback(self._tracking_ended)
         self.lost = False

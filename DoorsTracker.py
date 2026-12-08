@@ -224,16 +224,13 @@ class MainWindow(QMainWindow):
         self.current_page().relayout()
 
     def _tracking_clicked(self, on: bool) -> None:
-        if on:
-            self.tracker.start_tracking()
-        else:
-            self.tracker.stop_tracking()
+        self.tracker.set_tracking(on)
 
     def _reconnect(self) -> None:
-        self.tracker.start_tracking()
+        self.tracker.set_tracking(True)
 
     def _device_picked(self, place: int) -> None:
-        self.tracker.start_tracking(device=self.device_list.itemText(place))
+        self.tracker.pick_device(self.device_list.itemText(place))
 
     def _refresh_devices(self) -> None:
         self.tracker.devices_wanted = True
@@ -439,7 +436,7 @@ def main():
     # The last run's map is restored unless a file was given and it loaded
     loaded = bool(args.tracker_file) and window.load_file(args.tracker_file)
     window.tracker.start_autosave(restore=not loaded)
-    if not args.no_autotrack:
+    if window.tracker.settings["tracking"] and not args.no_autotrack:
         window.tracker.start_tracking()
     sys.exit(app.exec())
 

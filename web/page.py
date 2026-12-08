@@ -59,7 +59,8 @@ class Page:
         self.nodes: list[Node] = []  # the shown map's, in the order page.js has them
         self.edges: list[Edge] = []
         self._save: asyncio.TimerHandle | None = None
-        self.tracker = Tracker(self, BrowserStorage(), argparse.Namespace(port=SNI_PORT, debug=False))
+        # A browser can ask the user before it lets a site reach SNI, so not on a first visit
+        self.tracker = Tracker(self, BrowserStorage(), argparse.Namespace(port=SNI_PORT, debug=False), track_by_default=False)
 
     @property
     def map(self) -> DungeonMap:
@@ -154,6 +155,8 @@ class Page:
         self.devices_changed()
         self.tracking_changed()
         self.tracker.start_autosave()
+        if self.tracker.settings["tracking"]:
+            self.tracker.start_tracking()
 
     # ------------------------------------------------------------ the shown map
 

@@ -556,9 +556,9 @@ addEventListener("pagehide", () => tracker?.save_now());
 const actions = {
   fit,
   relayout: () => dungeon.relayout(),
-  tracking: (on) => (on ? tracker.start_tracking() : tracker.stop_tracking()),
-  reconnect: () => tracker.start_tracking(),
-  device: (uri) => tracker.start_tracking.callKwargs({ device: uri }),
+  tracking: (on) => tracker.set_tracking(on),
+  reconnect: () => tracker.set_tracking(true),
+  device: (uri) => tracker.pick_device(uri),
   refresh_devices: () => { tracker.devices_wanted = true; },
   reveal_all: () => tracker.reveal_all(),
 };

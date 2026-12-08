@@ -46,7 +46,7 @@ With [uv](https://docs.astral.sh/uv/) no install step is needed, dependencies co
 
 ## Usage
 
-Start SNI and launch the tracker. The tracker will automatically connect to SNI and start tracking. Use `--no-autotrack` to run without SNI.
+Start SNI and launch the tracker. The tracker will automatically connect to SNI and start tracking, unless you last left Tracking -> Auto-tracking off. Use `--no-autotrack` to run without SNI.
 
 ## Controls
 
