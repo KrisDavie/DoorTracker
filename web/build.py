@@ -48,7 +48,7 @@ def build_python() -> None:
         for name in ("page.py", "preload.py", "grpc_web.py", "pictures.py"):
             shutil.copy(WEB / name, folder)
         # The web group in pyproject.toml, at the versions in uv.lock
-        packages = subprocess.run(["uv", "export", "--quiet", "--only-group", "web"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
+        packages = subprocess.run(["uv", "export", "--quiet", "--color", "never", "--only-group", "web"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
         subprocess.run(["uv", "pip", "install", "--quiet", "--target", folder, "--requirements", "-"], input=packages, check=True)
         # Their compiled parts are for this computer, not the browser. They do without
         for file in [*Path(folder).rglob("*.pyd"), *Path(folder).rglob("*.so")]:

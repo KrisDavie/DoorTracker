@@ -795,11 +795,7 @@ async function pythonMemory(zip) {
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", zip)).join(".");
     madeFrom = `${hash} ${$("pyodide").src} ${navigator.userAgent}`;
     const kept = await cache.match("python-memory");
-    if (kept?.headers.get("Made-From") === madeFrom) {
-      const memory = new Uint8Array(await kept.arrayBuffer());
-      // Given one that is cut short, loadPyodide can wait for ever
-      if (memory.length === Number(kept.headers.get("Size"))) return memory;
-    }
+    if (kept?.headers.get("Made-From") === madeFrom) return new Uint8Array(await kept.arrayBuffer());
   } catch (error) {
     cache = null; // the browser does not let the page keep anything
     console.warn(error);
@@ -808,8 +804,19 @@ async function pythonMemory(zip) {
   unpack(python, zip);
   python.runPython("import preload");
   const memory = python.makeMemorySnapshot();
-  cache?.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom, Size: memory.length } })).catch(console.warn);
+  cache?.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom } })).catch(console.warn);
   return memory;
+}
+
+// Pyodide, with this as its memory. Pyodide 314 does not make room for it: it fails on more than a Pyodide starts with
+async function loadMemory(memory) {
+  async function createPyodideModule(options) {
+    const { default: create } = await import($("pyodide").src.replace("pyodide.js", "pyodide.asm.mjs"));
+    const module = await create(options);
+    module._malloc(memory.length); // never freed: the memory takes the place of everything there is
+    return module;
+  }
+  return loadPyodide({ _loadSnapshot: memory, createPyodideModule });
 }
 
 // page.py, imported
@@ -817,7 +824,7 @@ async function importPage() {
   const zip = await (await fetch("python.zip")).arrayBuffer();
   try {
     // Also when the memory has just been made: the Python it was made in has no use of the page
-    const python = await loadPyodide({ _loadSnapshot: await pythonMemory(zip) });
+    const python = await loadMemory(await pythonMemory(zip));
     unpack(python, zip); // the files are not part of the memory
     return python.pyimport("page");
   } catch (error) {

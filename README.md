@@ -109,7 +109,7 @@ If you are using the Windows release, no other dependencies are required.
 
 If you are running from source, you will need the following dependencies:
 
-- Python 3.13
+- Python 3.14
 - PySide6
 - grpcio
 - protobuf
