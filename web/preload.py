@@ -1,4 +1,4 @@
-"""Imports what page.py is going to, up to what the browser can keep for the next visit: see startPython in page.js.
+"""Imports what page.py is going to, up to what the browser can keep for the next visit: see pythonMemory in page.js.
 
 Python's memory cannot be saved once it refers to anything of JavaScript's, so nothing here may import js at the top.
 """

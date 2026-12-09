@@ -795,7 +795,11 @@ async function pythonMemory(zip) {
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", zip)).join(".");
     madeFrom = `${hash} ${$("pyodide").src} ${navigator.userAgent}`;
     const kept = await cache.match("python-memory");
-    if (kept?.headers.get("Made-From") === madeFrom) return new Uint8Array(await kept.arrayBuffer());
+    if (kept?.headers.get("Made-From") === madeFrom) {
+      const memory = new Uint8Array(await kept.arrayBuffer());
+      // Given one that is cut short, loadPyodide can wait for ever
+      if (memory.length === Number(kept.headers.get("Size"))) return memory;
+    }
   } catch (error) {
     cache = null; // the browser does not let the page keep anything
     console.warn(error);
@@ -804,22 +808,31 @@ async function pythonMemory(zip) {
   unpack(python, zip);
   python.runPython("import preload");
   const memory = python.makeMemorySnapshot();
-  cache?.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom } })).catch(console.warn);
+  cache?.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom, Size: memory.length } })).catch(console.warn);
   return memory;
 }
 
-async function startPython() {
+// page.py, imported
+async function importPage() {
   const zip = await (await fetch("python.zip")).arrayBuffer();
-  // Also when the memory has just been made: the Python it was made in has no use of the page
-  const python = await loadPyodide({ _loadSnapshot: await pythonMemory(zip) });
-  unpack(python, zip); // the files are not part of the memory
-  return python;
+  try {
+    // Also when the memory has just been made: the Python it was made in has no use of the page
+    const python = await loadPyodide({ _loadSnapshot: await pythonMemory(zip) });
+    unpack(python, zip); // the files are not part of the memory
+    return python.pyimport("page");
+  } catch (error) {
+    console.warn("Starting without the saved memory:", error);
+    await globalThis.caches?.delete("DoorTracker").catch(console.warn);
+    const python = await loadPyodide();
+    unpack(python, zip);
+    python.pyimport("preload");
+    return python.pyimport("page");
+  }
 }
 
 async function start() {
   const began = performance.now();
-  const python = await startPython();
-  ui = python.pyimport("page").Page();
+  ui = (await importPage()).Page();
   tracker = ui.tracker;
   contents = JSON.parse(ui.contents());
   settings = contents.settings;
