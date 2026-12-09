@@ -101,6 +101,25 @@ def test_linking_two_doors_by_clicking_then_removing_the_link(window, app):
     assert len(model.door_links) == links
 
 
+def test_clicking_an_annotation_clicks_the_door_under_it(window, app, monkeypatch):
+    page = page_with_map(window, app)
+    model, viewport = page.model, page.view.viewport()
+    door = next(door for tile in model.tiles for door in open_doors(model, tile))
+    page.dungeon.annotate(door, "Bow")
+    app.processEvents()
+    point = on_screen(page, *model.port(door))
+    assert page.hit_at(At(point)) == Hit(icon=door)
+
+    QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+    assert page.dungeon.selected_door == door
+    page.dungeon.cancel_link()
+
+    places = []
+    monkeypatch.setattr(page, "add_tile_from_picker", lambda x, y: places.append((x, y)))
+    QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
+    assert places == [page.dungeon.place_beyond(door)]
+
+
 def test_dragging_moves_the_whole_block_and_pins_nothing(window, app):
     page = page_with_map(window, app)
     model, viewport = page.model, page.view.viewport()

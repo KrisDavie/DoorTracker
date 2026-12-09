@@ -1279,6 +1279,12 @@ class GraphPage(QWidget):
             return self.node_at(scene_pos) or (self.model.rooms.node(hit.edge.a) if self._within_block(hit.edge) else None)
         return None
 
+    def _door_of(self, hit: Hit) -> str | None:
+        """The door that a left click on this is a click on. An annotation covers its door; an entrance's icon does not."""
+        if hit.icon is not None and hit.icon not in self.model.lobby_door_names():
+            return hit.icon
+        return hit.door
+
     def _within_block(self, edge: Edge) -> bool:
         """True for an edge that does not leave its block: a joined link, or both ends on one node."""
         return edge.link in self.model.blocks.joined or self.model.rooms.node(edge.a) == self.model.rooms.node(edge.b)
@@ -1307,8 +1313,12 @@ class GraphPage(QWidget):
         self.dungeon.drop()
         if press is None or event.button() != Qt.MouseButton.LeftButton or press.moved:
             return
-        if press.hit.door is not None:
-            self.dungeon.click_door(press.hit.door)
+        door = self._door_of(press.hit)
+        if press.hit.icon is not None and entrance_only(press.hit.icon):
+            # A drop or the mirror route: the player can use it
+            self.dungeon.set_entrance_used(press.hit.icon, True)
+        elif door is not None:
+            self.dungeon.click_door(door)
         elif press.hit.check is not None:
             # A click collects and a right click takes it back, here as for the drops; see _context
             self.tracker.set_collected(press.hit.check, True)
@@ -1319,9 +1329,6 @@ class GraphPage(QWidget):
                 self.dungeon.set_boss(press.hit.boss, boss)
         elif press.hit.enemy is not None:
             self._enemy_clicked(press.hit.enemy, undo=False)
-        elif press.hit.icon is not None and entrance_only(press.hit.icon):
-            # A drop or the mirror route: the player can use it
-            self.dungeon.set_entrance_used(press.hit.icon, True)
         elif press.hit == Hit():
             self.dungeon.cancel_link()
 
@@ -1340,8 +1347,9 @@ class GraphPage(QWidget):
         self._press = None
         hit = self.hit_at(event)
         scene_pos = self.view.mapToScene(event.position().toPoint())
-        if hit.door is not None:
-            place = self.dungeon.place_beyond(hit.door)
+        door = self._door_of(hit)
+        if door is not None:
+            place = self.dungeon.place_beyond(door)
             if place is not None:
                 self.dungeon.cancel_link()
                 self.add_tile_from_picker(*place)
