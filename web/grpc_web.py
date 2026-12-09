@@ -7,7 +7,6 @@ import sys
 import types
 from urllib.parse import unquote
 
-from js import Object, fetch
 from pyodide.ffi import JsException, to_js
 
 
@@ -30,6 +29,8 @@ class Channel:
         return None  # the stubs make these, and the tracker calls none
 
     async def _post(self, path: str, message: bytes) -> bytes:
+        from js import Object, fetch  # not at the top: see preload.py
+
         options = {
             "method": "POST",
             "headers": {"Content-Type": "application/grpc-web+proto", "X-Grpc-Web": "1"},

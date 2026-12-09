@@ -10,25 +10,23 @@ import dataclasses
 import json
 from collections.abc import Coroutine, Iterable
 
-import grpc_web
 from js import localStorage
 from js import page as js_page  # the functions page.js has for this
 from pyodide.ffi import JsException
 
-grpc_web.install()
-
-from data.doors_sprite_data import REACHABLE  # noqa: E402
-from data.room_bounds import room_bounds  # noqa: E402
-from gui.Doors import drawing, hover, items, style  # noqa: E402
-from gui.Doors.bosses import BOSSES  # noqa: E402
-from gui.Doors.choices import ICON_ROWS, tile_pages, ways_in  # noqa: E402
-from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, CheckSpot, Edge, GraphModel, Link  # noqa: E402
-from gui.Doors.kill_rooms import NA, PICKS  # noqa: E402
-from gui.Doors.logic import BIG_KEYS, hearts_held  # noqa: E402
-from gui.Doors.options import AI_DISCLOSURE, CREDITS, PANELS  # noqa: E402
-from gui.Doors.rooms import DUNGEON_BACKGROUNDS, WHOLE, EdgeKind, Node, Tile, entrance_only, supertile  # noqa: E402
-from gui.Doors.tracker import BLOCK_OPTIONS, DungeonMap, Tracker  # noqa: E402
-from pictures import icon_path, item_path  # noqa: E402
+# page.js has imported preload.py, which the tracker cannot be imported without
+from data.doors_sprite_data import REACHABLE
+from data.room_bounds import room_bounds
+from gui.Doors import drawing, hover, items, style
+from gui.Doors.bosses import BOSSES
+from gui.Doors.choices import ICON_ROWS, tile_pages, ways_in
+from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, CheckSpot, Edge, GraphModel, Link
+from gui.Doors.kill_rooms import NA, PICKS
+from gui.Doors.logic import BIG_KEYS, hearts_held
+from gui.Doors.options import AI_DISCLOSURE, CREDITS, PANELS
+from gui.Doors.rooms import DUNGEON_BACKGROUNDS, WHOLE, EdgeKind, Node, Tile, entrance_only, supertile
+from gui.Doors.tracker import BLOCK_OPTIONS, DungeonMap, Tracker
+from pictures import icon_path, item_path
 
 SNI_PORT = 8190  # SNI's gRPC-web port
 COUNT_PICTURES = {"enemy": icon_path("Skull"), "pot": icon_path("Pot")}

@@ -23,7 +23,7 @@ jobs:
           # The door randomizer: the page ships some of its files
           submodules: true
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
-      - run: uv run web/build.py
+      - run: uv run --python 3.13 web/build.py
       - uses: actions/upload-pages-artifact@v5
         with:
           path: web/dist

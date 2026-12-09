@@ -1,8 +1,7 @@
 """Colours and sizes used to draw the map."""
 
+import colorsys
 from dataclasses import dataclass
-
-from PIL import ImageColor
 
 from gui.Doors.graph_model import CheckState, DoorState
 
@@ -88,8 +87,8 @@ def dungeon_colour(dungeon: str | None) -> str:
 
 
 def lighten(colour: str, amount: float) -> str:
-    r, g, b = ImageColor.getrgb(colour)[:3]
-    r, g, b = (int(c + (255 - c) * amount) for c in (r, g, b))
+    """colour: as #rrggbb."""
+    r, g, b = (int(c + (255 - c) * amount) for c in bytes.fromhex(colour[1:]))
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
@@ -98,8 +97,8 @@ def link_colours(n: int) -> list[str]:
     colours = []
     for i in range(n):
         # Golden angle hue steps
-        hue = (i * 137.508) % 360
-        r, g, b = ImageColor.getrgb(f"hsl({hue:.0f}, 78%, {38 + (i % 3) * 6}%)")[:3]
+        hue = round((i * 137.508) % 360)
+        r, g, b = (round(c * 255) for c in colorsys.hls_to_rgb(hue / 360, (38 + (i % 3) * 6) / 100, 0.78))
         colours.append(f"#{r:02x}{g:02x}{b:02x}")
     return colours
 

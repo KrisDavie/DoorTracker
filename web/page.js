@@ -780,12 +780,45 @@ const actions = {
   reveal_all: () => tracker.reveal_all(),
 };
 
+function unpack(python, zip) {
+  python.FS.writeFile("/tmp/python.zip", new Uint8Array(zip));
+  python.runPython("import shutil; shutil.unpack_archive('/tmp/python.zip', '/home/pyodide')");
+}
+
+// Python's memory once it has imported preload.py. Making it is most of the time it takes to start, so the browser keeps
+// it for the next visit, with what it was made from: a hash of python.zip, Pyodide's address, which has its version in it,
+// and the browser's version. When any of them has changed it is made again.
+async function pythonMemory(zip) {
+  let cache, madeFrom;
+  try {
+    cache = await caches.open("DoorTracker");
+    const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", zip)).join(".");
+    madeFrom = `${hash} ${$("pyodide").src} ${navigator.userAgent}`;
+    const kept = await cache.match("python-memory");
+    if (kept?.headers.get("Made-From") === madeFrom) return new Uint8Array(await kept.arrayBuffer());
+  } catch (error) {
+    cache = null; // the browser does not let the page keep anything
+    console.warn(error);
+  }
+  const python = await loadPyodide({ _makeSnapshot: true });
+  unpack(python, zip);
+  python.runPython("import preload");
+  const memory = python.makeMemorySnapshot();
+  cache?.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom } })).catch(console.warn);
+  return memory;
+}
+
+async function startPython() {
+  const zip = await (await fetch("python.zip")).arrayBuffer();
+  // Also when the memory has just been made: the Python it was made in has no use of the page
+  const python = await loadPyodide({ _loadSnapshot: await pythonMemory(zip) });
+  unpack(python, zip); // the files are not part of the memory
+  return python;
+}
+
 async function start() {
   const began = performance.now();
-  const python = await loadPyodide();
-  await python.loadPackage(["pyyaml", "pillow", "micropip"], { messageCallback() {} });
-  await python.pyimport("micropip").install("protobuf");
-  python.unpackArchive(await (await fetch("python.zip")).arrayBuffer(), "zip");
+  const python = await startPython();
   ui = python.pyimport("page").Page();
   tracker = ui.tracker;
   contents = JSON.parse(ui.contents());

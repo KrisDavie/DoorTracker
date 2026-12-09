@@ -4,17 +4,23 @@ uv run web/build.py            build
 uv run web/build.py --serve    build, then serve it on http://localhost:8000
 """
 
+import compileall
 import functools
 import http.server
 import shutil
 import sys
-import zipfile
+import tempfile
+from importlib import metadata
 from pathlib import Path
+from py_compile import PycInvalidationMode
 
 WEB = Path(__file__).resolve().parent
 ROOT = WEB.parent
 DIST = WEB / "dist"
 PORT = 8000
+PYODIDE_PYTHON = (3, 13)  # what index.html's Pyodide runs. Code compiled by another version is no use to it
+if sys.version_info[:2] != PYODIDE_PYTHON:
+    sys.exit("Build with the Python version that Pyodide runs: uv run --python {}.{} web/build.py".format(*PYODIDE_PYTHON))
 sys.path.insert(0, str(ROOT))
 
 from PIL import Image, ImageDraw  # noqa: E402
@@ -35,11 +41,23 @@ def build_python() -> None:
     files = {file for file in imported if file.suffix == ".py" and file.is_relative_to(ROOT) and not file.is_relative_to(ROOT / ".venv")}
     files -= {WEB / "build.py", WEB / "pictures.py"}
     files |= set((ROOT / "ALttPDoorRandomizer/source/enemizer").glob("*.yaml"))
-    with zipfile.ZipFile(DIST / "python.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
-        for file in sorted(files):
-            bundle.write(file, file.relative_to(ROOT))
-        for name in ("page.py", "grpc_web.py", "pictures.py"):
-            bundle.write(WEB / name, name)
+    with tempfile.TemporaryDirectory() as folder:
+        for file in files:
+            copy = Path(folder) / file.relative_to(ROOT)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(file, copy)
+        for name in ("page.py", "preload.py", "grpc_web.py", "pictures.py"):
+            shutil.copy(WEB / name, folder)
+        # Without their compiled parts, which they do without: Python's memory cannot be saved with those loaded
+        for package in ("pyyaml", "protobuf"):
+            for file in metadata.files(package) or []:
+                if file.suffix == ".py" or file.name == "LICENSE":
+                    copy = Path(folder) / file
+                    copy.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy(file.locate(), copy)
+        # Compiled here, not in the browser. Python checks each against a hash of its source
+        compileall.compile_dir(folder, quiet=1, stripdir=folder, invalidation_mode=PycInvalidationMode.CHECKED_HASH)
+        shutil.make_archive(str(DIST / "python"), "zip", folder)
 
 
 def item_picture(name: str) -> Image.Image:
