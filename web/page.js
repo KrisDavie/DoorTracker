@@ -624,11 +624,8 @@ function leftClick({ hit, map }) {
   else if (isBackground(hit)) map.cancel_link();
 }
 
-function middleClick({ hit, map, node, link }) {
-  if (link) {
-    const error = map.toggle_join(link);
-    if (error) $("hover").textContent = error;
-  } else if (node && !hit.icon && !hit.door && hit.link === undefined) map.toggle_expanded(node);
+function middleClick({ hit, map, node }) {
+  if (node && !hit.icon && !hit.door && hit.link === undefined) map.toggle_expanded(node);
 }
 
 function rightClick({ hit, map, room, node, link }, event) {

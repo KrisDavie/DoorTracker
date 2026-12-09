@@ -1255,7 +1255,8 @@ class GraphPage(QWidget):
             self._context(event, hit, scene_pos)
             return
         if event.button() == Qt.MouseButton.MiddleButton:
-            self._middle(hit)
+            if hit.node is not None:
+                self.dungeon.toggle_expanded(hit.node)
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return
@@ -1424,16 +1425,7 @@ class GraphPage(QWidget):
                 touches = focus is None or focus in (model.rooms.node(link.edge.a), model.rooms.node(link.edge.b))
                 link.set_state(faded=not touches, strong=touches and focus is not None)
 
-    # ------------------------------------------------------------ other buttons
-
-    def _middle(self, hit: Hit) -> None:
-        if hit.edge is not None:
-            if hit.edge.link is not None:
-                error = self.dungeon.toggle_join(hit.edge.link)
-                if error:
-                    self.status.setText(error)
-        elif hit.node is not None:
-            self.dungeon.toggle_expanded(hit.node)
+    # ------------------------------------------------------------- right button
 
     def _context(self, event, hit: Hit, scene_pos: QPointF) -> None:
         model, dungeon = self.model, self.dungeon

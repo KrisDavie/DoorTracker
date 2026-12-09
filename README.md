@@ -59,7 +59,6 @@ Start SNI and launch the tracker. The tracker will automatically connect to SNI 
 - Right click link - Remove link
 - Click the boss in a boss room - Pick which boss the seed put there. It shows a skull with a `?` until you do. Right click to undo
 - Seed -> `Enemy Shuffle` - Set for a seed with enemies shuffled
-- Middle click a joined doorway - Split the two rooms apart. Middle click a link - Join the rooms on it (takes priority over automatic joining)
 - Double click the background (or right click -> Add supertile here) - Add a supertile from the EG map
 - Double click an unlinked door - Add a supertile next to that door
 - Right click a card -> Remove supertile… - Remove it, after a confirmation. There is deliberately no shortcut for this
@@ -80,7 +79,7 @@ The `Seed`, `View` and `Tracking` tabs at the top right corner of the map open t
 - `Dead-end pull` slider (experimental) - How much harder links pull on a block whose links all lead to one other block, so it tucks in beside that block. Far left is no extra pull
 - `Simulate` - Keep the forces running all the time, so the map keeps adjusting, including while you drag a block through it. When it is off nothing moves on its own: the only thing that rearranges the map is moving the slider, which does it in one step
 - `Follow player` - Centre the view on the player's room whenever it is not fully on screen. Off by default
-- `Join fitting rooms` - Join rooms automatically as links are made. Turn it off to only join the links you middle click
+- `Join fitting rooms` - Join rooms as links are made (on by default)
 - View -> Checks - Draw each dungeon check as a square on its room (on by default)
   - Green: gettable. Grey: collected. Red: unreachable with current items. Hollow: no entrance on the map leads to it
   - Key doors, bosses and dark rooms count as passable. A door you mark as a big key door takes the dungeon's big key

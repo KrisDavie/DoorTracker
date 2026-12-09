@@ -99,7 +99,6 @@ class Link:
 
     door: str
     linked_door: str
-    join: bool | None = None  # True or False once joined or split by hand
 
 
 @dataclass(frozen=True)
@@ -373,23 +372,6 @@ class GraphModel:
         self.door_links.remove(link)
         self.edited = True
         self.update()
-
-    def toggle_join(self, link: Link) -> str | None:
-        """Join or split the rooms on a link. Returns an error message or None."""
-        if link in self.blocks.joined:
-            link.join = False
-            self.update()
-            return None
-        if self.join_offset(link.door, link.linked_door) is None:
-            return "These two doors cannot be joined: only north/south and east/west doorways fit together"
-        link.join = True
-        self._sync_model()
-        if link not in self.blocks.joined:
-            link.join = None
-            self._sync_model()
-            return "Cannot join here: the rooms would land on top of rooms already in the block"
-        self.update()
-        return None
 
     def set_pinned(self, node: Node, pinned: bool) -> None:
         """Pin or unpin a node's whole block."""
@@ -753,13 +735,9 @@ class GraphModel:
     def load(self, data: dict[str, Any]) -> bool:
         """Load one tab's section of a tracker file. Returns True if it had saved positions."""
         self.edited = True
-        # Older files say "stack" and "stacked_links" for "join" and "joined_links"
-        self.door_links = []
-        for x in data.get("door_links", []):
-            join = x.get("join", x.get("stack"))
-            self.door_links.append(Link(x["door"], x["linked_door"], None if join is None else bool(join)))
+        self.door_links = [Link(x["door"], x["linked_door"]) for x in data.get("door_links", [])]
         joins_saved = "joined_links" in data or "stacked_links" in data
-        # joined_links holds positions in door_links
+        # joined_links holds positions in door_links. Older files call it stacked_links
         self._join_rank = {}
         for rank, n in enumerate(data.get("joined_links", data.get("stacked_links")) or []):
             if 0 <= n < len(self.door_links):
@@ -834,18 +812,12 @@ class GraphModel:
         return had_positions
 
     def save(self) -> dict[str, Any]:
-        door_links = []
-        for link in self.door_links:
-            entry: dict[str, str | bool] = {"door": link.door, "linked_door": link.linked_door}
-            if link.join is not None:
-                entry["join"] = link.join
-            door_links.append(entry)
         position = {link: n for n, link in enumerate(self.door_links)}
         enemies: dict[str, dict[int, str]] = {}
         for (room, number), kind in self.enemies.items():
             enemies.setdefault(room, {})[number] = kind
         return {
-            "door_links": door_links,
+            "door_links": [{"door": link.door, "linked_door": link.linked_door} for link in self.door_links],
             # Joined links as positions in door_links, in claim order, so load rebuilds the same blocks
             "joined_links": [position[link] for link in self._join_order() if link in self.blocks.joined],
             "lobby_doors": [{"door": x.door, "lobby": x.lobby} for x in self.lobby_doors],
@@ -1310,12 +1282,9 @@ class GraphModel:
             key=lambda p: max(p[0] - ox, 0, ox - p[2]) + max(p[1] - oy, 0, oy - p[3]),
         )
 
-    def _join_order(self, rank: dict[Link, int] | None = None) -> list[Link]:
-        """Links in the order they get to join: manual first, then rank, then age."""
-        rank = self._join_rank if rank is None else rank
-        big = len(rank) + len(self.door_links)
-        age = {link: n for n, link in enumerate(self.door_links)}
-        return sorted(self.door_links, key=lambda link: (link.join is not True, rank.get(link, big + age[link]), age[link]))
+    def _join_order(self) -> list[Link]:
+        """Links in the order they get to join: by rank, then those with none, oldest first."""
+        return sorted(self.door_links, key=lambda link: self._join_rank.get(link, math.inf))
 
     def _compute_blocks(self, order: list[Link]) -> Blocks:
         """Join facing doorways in the given order, skipping joins that would overlap.
@@ -1335,10 +1304,7 @@ class GraphModel:
                 root[part] = parts[0]
                 members[parts[0]] += members.pop(part)
         joined = set()
-        auto = self.auto_join
-        for link in order:
-            if link.join is False or (link.join is None and not auto):
-                continue
+        for link in order if self.auto_join else []:
             a, b = link.door, link.linked_door
             rel = self.join_offset(a, b)
             if rel is None:
@@ -1389,20 +1355,16 @@ class GraphModel:
         if len(candidates) < 3:
             return
 
-        def joins(rank):
-            return len(self._compute_blocks(self._join_order(rank)).joined)
-
         rng = random.Random(len(self.door_links))
-        best_rank = {link: i for i, link in enumerate(self._join_order())}
-        best_score = joins(best_rank)
+        best_order = self._join_order()
+        most_joined = len(self._compute_blocks(best_order).joined)
         for _ in range(60):
-            shuffled = candidates[:]
-            rng.shuffle(shuffled)
-            rank = {link: i for i, link in enumerate(shuffled)}
-            score = joins(rank)
-            if score > best_score:
-                best_score, best_rank = score, rank
-        self._join_rank = best_rank
+            order = candidates[:]
+            rng.shuffle(order)
+            joined = len(self._compute_blocks(order).joined)
+            if joined > most_joined:
+                most_joined, best_order = joined, order
+        self._join_rank = {link: rank for rank, link in enumerate(best_order)}
         self._build_blocks()
 
     def _place_block(self, anchor: Node, x: float, y: float) -> None:

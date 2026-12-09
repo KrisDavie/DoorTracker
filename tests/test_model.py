@@ -48,21 +48,6 @@ def test_stairs_link_rooms_without_joining_them():
     link = model.door_links[-1]
     assert link not in model.blocks.joined
     assert model.blocks.root[model.rooms.node(up)] != model.blocks.root[model.rooms.node(down)]
-    assert "cannot be joined" in (model.toggle_join(link) or "")
-
-
-def test_a_join_split_by_hand_stays_split():
-    model = grow(new_model(), 3)
-    link = model.door_links[0]
-    assert link in model.blocks.joined
-    assert model.toggle_join(link) is None
-    model.add_link(*next_link(model))
-    assert link not in model.blocks.joined
-
-    again = new_model()
-    again.load(model.save())
-    assert (link.door, link.linked_door) not in joined_doors(again)
-    assert joined_doors(again) == joined_doors(model)
 
 
 def test_removing_a_link_leaves_the_other_joins_alone():
@@ -90,7 +75,6 @@ def decorated_map():
     """A contested map with a bit of everything else a save has to carry."""
     model = contested_map()
     model.add_link(*stairs_pair(model))
-    model.toggle_join(next(x for x in model.door_links if x in model.blocks.joined))
     model.set_pinned(model.rooms.node(model.door_links[3].door), True)
     spare = [d for tile in model.tiles for d in open_doors(model, tile)]
     model.annotate(spare[0], "Bow", [])
@@ -109,7 +93,7 @@ def decorated_map():
 def contents(model):
     """Everything a save has to carry, read from the model."""
     return {
-        "links": [(link.door, link.linked_door, link.join) for link in model.door_links],
+        "links": [(link.door, link.linked_door) for link in model.door_links],
         "joined": joined_doors(model),
         "lobbies": [(lobby.door, lobby.lobby) for lobby in model.lobby_doors],
         "icons": model.special_doors,
@@ -135,12 +119,8 @@ def test_a_save_loads_back_to_the_same_map():
 
 def test_files_from_before_join_was_called_join_still_load():
     model = decorated_map()
-    saved = model.save()
-    older = copy.deepcopy(saved)
+    older = model.save()
     older["stacked_links"] = older.pop("joined_links")
-    for entry in older["door_links"]:
-        if "join" in entry:
-            entry["stack"] = entry.pop("join")
     again = new_model()
     again.load(older)
     assert contents(again) == contents(model)

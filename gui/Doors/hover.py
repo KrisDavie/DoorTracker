@@ -18,11 +18,7 @@ def door_text(model: GraphModel, door: str) -> str:
 def edge_text(model: GraphModel, edge: Edge) -> str:
     way = one_way(model, edge)
     text = f"{way[0]}  →  {way[1]}" if way else f"{edge.a}  ↔  {edge.b}"
-    if edge.link in model.blocks.joined:
-        text += "   (joined — middle click to split)"
-    elif edge.link is not None and model.join_offset(edge.a, edge.b) is not None:
-        text += "   (middle click to join)"
-    elif edge.link is None and model.rooms.node(edge.a) != model.rooms.node(edge.b):
+    if edge.link is None and model.rooms.node(edge.a) != model.rooms.node(edge.b):
         if edge.kind in (EdgeKind.WARP, EdgeKind.HOLE):
             # The far end is a port, not a door: name the room it lands in
             text = f"{edge.a}  →  {model.rooms.title(model.rooms.node(edge.b))}"

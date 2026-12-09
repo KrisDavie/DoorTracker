@@ -270,13 +270,6 @@ class DungeonMap:
         self.model.remove_link(link)
         self.changed()
 
-    def toggle_join(self, link: Link) -> str | None:
-        """Join or split the rooms on a link. Returns why they cannot be joined, or None."""
-        error = self.model.toggle_join(link)
-        if error is None:
-            self.changed()
-        return error
-
     def toggle_expanded(self, node: Node) -> None:
         self.model.toggle_expanded(node)
         self.changed()
