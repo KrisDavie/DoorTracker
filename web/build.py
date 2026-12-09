@@ -8,9 +8,10 @@ import compileall
 import functools
 import http.server
 import shutil
+import subprocess
 import sys
 import tempfile
-from importlib import metadata
+import tomllib
 from pathlib import Path
 from py_compile import PycInvalidationMode
 
@@ -18,9 +19,7 @@ WEB = Path(__file__).resolve().parent
 ROOT = WEB.parent
 DIST = WEB / "dist"
 PORT = 8000
-PYODIDE_PYTHON = (3, 13)  # what index.html's Pyodide runs. Code compiled by another version is no use to it
-if sys.version_info[:2] != PYODIDE_PYTHON:
-    sys.exit("Build with the Python version that Pyodide runs: uv run --python {}.{} web/build.py".format(*PYODIDE_PYTHON))
+PYPROJECT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 sys.path.insert(0, str(ROOT))
 
 from PIL import Image, ImageDraw  # noqa: E402
@@ -48,13 +47,12 @@ def build_python() -> None:
             shutil.copy(file, copy)
         for name in ("page.py", "preload.py", "grpc_web.py", "pictures.py"):
             shutil.copy(WEB / name, folder)
-        # Without their compiled parts, which they do without: Python's memory cannot be saved with those loaded
-        for package in ("pyyaml", "protobuf"):
-            for file in metadata.files(package) or []:
-                if file.suffix == ".py" or file.name == "LICENSE":
-                    copy = Path(folder) / file
-                    copy.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy(file.locate(), copy)
+        # The web group in pyproject.toml, at the versions in uv.lock
+        packages = subprocess.run(["uv", "export", "--quiet", "--only-group", "web"], cwd=ROOT, check=True, stdout=subprocess.PIPE).stdout
+        subprocess.run(["uv", "pip", "install", "--quiet", "--target", folder, "--requirements", "-"], input=packages, check=True)
+        # Their compiled parts are for this computer, not the browser. They do without
+        for file in [*Path(folder).rglob("*.pyd"), *Path(folder).rglob("*.so")]:
+            file.unlink()
         # Compiled here, not in the browser. Python checks each against a hash of its source
         compileall.compile_dir(folder, quiet=1, stripdir=folder, invalidation_mode=PycInvalidationMode.CHECKED_HASH)
         shutil.make_archive(str(DIST / "python"), "zip", folder)
@@ -112,8 +110,10 @@ def main() -> None:
     DIST.mkdir()
     build_python()
     build_pictures()
-    for name in ("index.html", "page.css", "menus.js", "items.js", "page.js"):
+    for name in ("page.css", "menus.js", "items.js", "page.js"):
         shutil.copy(WEB / name, DIST / name)
+    html = (WEB / "index.html").read_text(encoding="utf-8")
+    (DIST / "index.html").write_text(html.replace("{{pyodide}}", PYPROJECT["tool"]["doortracker"]["pyodide"]), encoding="utf-8")
     shutil.copy(ROOT / "data/JankerTracker.ico", DIST / "favicon.ico")
     print(f"{DIST}: {sum(file.stat().st_size for file in DIST.rglob('*') if file.is_file()) / 1e6:.1f} MB", flush=True)
     if "--serve" in sys.argv:
