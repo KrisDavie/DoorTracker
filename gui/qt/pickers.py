@@ -4,10 +4,9 @@ from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtWidgets import QDialog, QGridLayout, QTabWidget, QToolButton, QVBoxLayout, QWidget
 
-import data.doors_sprite_data as sprites
-from data.vanilla_data import vanilla_layout_optimized
 from gui.Doors import rooms
 from gui.Doors.bosses import BOSSES
+from gui.Doors.choices import ICON_ROWS, tile_pages, ways_in
 from gui.Doors.kill_rooms import NA, PICKS
 
 
@@ -51,34 +50,19 @@ class Picker(QDialog):
 
 
 class IconPicker(Picker):
-    """The icons to put on a door: rows of marks, items and equipment, then the ways in. Those are this dungeon's
-    entrances, in the same four places for every dungeon, and a place the player can get to."""
+    """The icons to put on a door."""
 
-    # The marks; the items, with the two keys; the equipment; the upgrades. The sheet's slash mark is not here: it is
-    # the first sword
-    ROWS = (
-        ("Bomb Door", "Dash Door", "Trap Door", "Skull", "Checkmark", "Crossmark", "Peg Switch", "Blue Peg", "Orange Peg", "Drop"),
-        ("Bow", "Blue Boomerang", "Red Boomerang", "Hookshot", "Bombs", "Mushroom", "Magic Powder", "Fire Rod", "Ice Rod", "Lamp"),
-        ("Bombos", "Ether", "Quake", "Hammer", "Shovel", "Ocarina", "Bug Catching Net", "Book of Mudora", "Bottle", "Magic Mirror"),
-        ("Cane of Somaria", "Cane of Byrna", "Cape", "Pegasus Boots", "Power Glove", "Titans Mitts", "Flippers", "Moon Pearl", "Key Door", "Big Key Door"),
-        ("Fighter Sword", "Master Sword", "Tempered Sword", "Golden Sword", "Blue Shield", "Red Shield", "Mirror Shield", "Green Mail", "Blue Mail", "Red Mail"),
-        ("Magic Upgrade (1/2)", "Magic Upgrade (1/4)"),
-    )
-    ENTRANCES = 4  # the most a dungeon has
     SIDE = 32
 
     def __init__(self, parent, assets, world, taken):
         """taken: the entrances the map already has, which are greyed out."""
         super().__init__(parent, "Annotate door")
-        for row, names in enumerate(self.ROWS):
+        for row, names in enumerate(ICON_ROWS):
             for column, name in enumerate(names):
                 self.grid.addWidget(self._button(name, assets.icon(name), self.SIDE), row, column)
-        self.grid.setRowMinimumHeight(len(self.ROWS), 8)  # a gap above the ways in
-        ways_in = len(self.ROWS) + 1
-        for column, name in enumerate(sprites.dungeon_lobbies[world]):
-            self.grid.addWidget(self._button(name, assets.icon(name), self.SIDE, name in taken), ways_in, column)
-        self.grid.addWidget(self._button(sprites.REACHABLE, assets.icon(sprites.REACHABLE), self.SIDE), ways_in, self.ENTRANCES)
-        self.grid.addWidget(self._button(sprites.CHICKEN, assets.icon(sprites.CHICKEN), self.SIDE), ways_in, len(self.ROWS[0]) - 1)
+        self.grid.setRowMinimumHeight(len(ICON_ROWS), 8)  # a gap above the ways in
+        for name, column in ways_in(world).items():
+            self.grid.addWidget(self._button(name, assets.icon(name), self.SIDE, name in taken), len(ICON_ROWS) + 1, column)
 
 
 class BossPicker(Picker):
@@ -121,34 +105,18 @@ class EgPicker(QDialog):
         layout = QVBoxLayout(self)
         layout.addWidget(tabs)
 
-        # Supertiles the vanilla layouts leave out, by dungeon
-        laid_out = {tile for layout_data in vanilla_layout_optimized.values() for tile in layout_data["tiles"]}
-        left_out = {}
-        for tile in sorted(rooms.SUPERTILES):
-            if tile not in laid_out:
-                left_out.setdefault(rooms.SUPERTILES[tile].dungeon, []).append(tile)
-
-        for name, layout_data in vanilla_layout_optimized.items():
-            tiles = layout_data["tiles"]
-            if not tiles:
-                continue
+        for tile_page in tile_pages():
             page = QWidget()
             grid = QGridLayout(page)
             grid.setSpacing(3)
-            columns = [t["map_tile"][0] for t in tiles.values()]
-            rows = [t["map_tile"][1] for t in tiles.values()]
-            for tile, placement in tiles.items():
-                button = self._button(tile, assets, unavailable)
-                grid.addWidget(button, placement["map_tile"][1] - min(rows), placement["map_tile"][0] - min(columns))
-            # A gap, then the rest in rows as wide as the layout
-            width = max(columns) - min(columns) + 1
-            below = max(rows) - min(rows) + 1
+            for tile, place in tile_page.layout.items():
+                grid.addWidget(self._button(tile, assets, unavailable), *place)
+            below = grid.rowCount()
             grid.setRowMinimumHeight(below, 12)
-            for index, tile in enumerate(left_out.get(name, [])):
-                grid.addWidget(self._button(tile, assets, unavailable), below + 1 + index // width, index % width)
-
-            tabs.addTab(page, "Other Lobby Tiles" if name == "Lobbyable_Tiles" else name.replace("_", " "))
-            if name == dungeon:
+            for tile, (row, column) in tile_page.others.items():
+                grid.addWidget(self._button(tile, assets, unavailable), below + 1 + row, column)
+            tabs.addTab(page, tile_page.title)
+            if tile_page.dungeon == dungeon:
                 tabs.setCurrentWidget(page)
 
     def _button(self, tile, assets, unavailable):

@@ -176,7 +176,7 @@ class MainWindow(QMainWindow):
     # after it has closed
 
     def new_map(self) -> None:
-        self._run(self.tracker.new_map())
+        self.run(self.tracker.new_map())
 
     def _open(self) -> None:
         file, _ = QFileDialog.getOpenFileName(self, "Open Tracker Data", ".", TRACKER_FILES)
@@ -190,7 +190,7 @@ class MainWindow(QMainWindow):
                 text = fh.read()
         except UnicodeDecodeError:
             text = ""  # not a text file, and refused as an empty one is
-        return self._run(self.tracker.open_text(text, file))
+        return self.run(self.tracker.open_text(text, file))
 
     def save_file(self) -> None:
         file, _ = QFileDialog.getSaveFileName(self, "Save Tracker Data", ".", TRACKER_FILES)
@@ -236,7 +236,7 @@ class MainWindow(QMainWindow):
         self.tracker.devices_wanted = True
 
     def _reveal_all(self) -> None:
-        self._run(self.tracker.reveal_all())
+        self.run(self.tracker.reveal_all())
 
     # ------------------------------------------------------------------------ tabs
 
@@ -366,7 +366,7 @@ class MainWindow(QMainWindow):
             self.loop = asyncio.new_event_loop()
         return self.loop
 
-    def _run(self, decision: Coroutine[Any, Any, Result]) -> Result:
+    def run(self, decision: Coroutine[Any, Any, Result]) -> Result:
         """Run one of the tracker's coroutines to its end. ask blocks, so it does not wait long for anything else."""
         return self._asyncio_loop().run_until_complete(decision)
 

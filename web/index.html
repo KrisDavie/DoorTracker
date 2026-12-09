@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Janker Door Tracker</title>
+<link rel="icon" href="favicon.ico">
 <link rel="stylesheet" href="page.css">
 </head>
 <body>
@@ -28,12 +29,15 @@
 <main>
   <canvas id="map"></canvas>
   <aside id="panels"><div id="panel-tabs"></div></aside>
+  <aside id="items" hidden><button id="items-tab" aria-label="Items" aria-expanded="true"></button><div id="items-body"></div></aside>
 </main>
+<div id="context-menu" role="menu" hidden></div>
 <dialog id="question"><h3></h3><div class="text"></div><div class="answers"></div></dialog>
-<dialog id="picker"><h3></h3><div class="choices"></div><div class="answers"><button>Cancel</button></div></dialog>
+<dialog id="picker"><h3></h3><div class="picker-tabs"></div><div class="choices"></div><div class="answers"><button>Cancel</button></div></dialog>
 <input id="file" type="file" hidden>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.29.3/full/pyodide.js"></script>
 <script src="menus.js"></script>
+<script src="items.js"></script>
 <script src="page.js"></script>
 </body>
 </html>

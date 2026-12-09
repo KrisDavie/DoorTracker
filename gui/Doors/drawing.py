@@ -7,12 +7,15 @@ from dataclasses import dataclass
 
 from gui.Doors import style
 from gui.Doors.checks import Drop
-from gui.Doors.graph_model import LOBBY_REACH, BossSpot, Edge, EnemySpot, GraphModel
+from gui.Doors.graph_model import CHECK_SIZE, LOBBY_REACH, BossSpot, Edge, EnemySpot, GraphModel
+from gui.Doors.items import BIG_KEY_PICTURE, SMALL_KEY_PICTURE
 from gui.Doors.kill_rooms import NA
 from gui.Doors.rooms import DOORS, EdgeKind, Node, door_direction, door_vector
 
 BOSS_SIZE = 12.0  # side of a boss room's boss
 COUNT_SIZE = 6  # height of a room's counts of pots and enemies
+KEY_PICTURES = {"enemy": SMALL_KEY_PICTURE, "big key": BIG_KEY_PICTURE}  # a dropped key's kind -> its picture in the items panel
+COLLECTED_OPACITY = 0.35  # of the picture in a check's square, once it is collected
 
 Vector = tuple[float, float]
 
@@ -145,6 +148,12 @@ def counts(model: GraphModel, node: Node, drops_left: Sequence[Drop]) -> list[Co
 
 def check_style(model: GraphModel, check: str) -> style.CheckStyle:
     return style.CHECK_COLLECTED if check in model.progress.collected else style.CHECK_STYLES[model.check_state(check)]
+
+
+def check_picture_height(kind: str) -> float:
+    """The height of the picture in a check's square, for a check of this CheckSpot.kind: as big as fits inside the
+    square's edge. A pot is on its stand, which hides the square behind it, so it is given more edge."""
+    return CHECK_SIZE - 2 * (2.0 if kind == "pot" else 1.5)
 
 
 def boss_plate(model: GraphModel, boss: BossSpot) -> tuple[str, str]:

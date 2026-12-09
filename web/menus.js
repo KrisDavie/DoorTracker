@@ -1,5 +1,5 @@
-// The menu bar, the Seed, View and Tracking panels, and the dialogs. What is in the panels comes from
-// gui/Doors/options.py, which the desktop window builds its own from.
+// The menu bar, the map's right click menu, the Seed, View and Tracking panels, and the dialogs. What is in the panels
+// comes from gui/Doors/options.py, which the desktop window builds its own from.
 
 const $ = (id) => document.getElementById(id);
 
@@ -14,6 +14,12 @@ function element(tag, properties = {}, ...children) {
 const menus = [...document.querySelectorAll(".menu")];
 const openMenu = () => menus.find((menu) => menu.firstElementChild.ariaExpanded === "true");
 
+// Moves the focus up or down a menu's items, round from one end to the other
+function moveFocus(menu, step) {
+  const entries = [...menu.querySelectorAll("button")], at = entries.indexOf(document.activeElement);
+  entries.at(at < 0 ? (step > 0 ? 0 : -1) : (at + step) % entries.length).focus();
+}
+
 function showMenu(shownMenu) {
   for (const menu of menus) menu.firstElementChild.ariaExpanded = String(menu === shownMenu);
 }
@@ -25,11 +31,10 @@ for (const menu of menus) {
   title.onpointerenter = () => { if (openMenu()) showMenu(menu); };
   items.onclick = () => showMenu(null);
   menu.onkeydown = (event) => {
-    const entries = [...items.children], at = entries.indexOf(document.activeElement);
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key], turn = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
     if (step) {
       showMenu(menu);
-      entries.at(at < 0 ? (step > 0 ? 0 : -1) : (at + step) % entries.length).focus();
+      moveFocus(items, step);
     } else if (turn) {
       const next = menus.at((menus.indexOf(menu) + turn) % menus.length);
       if (openMenu()) showMenu(next);
@@ -43,6 +48,38 @@ for (const menu of menus) {
   };
 }
 addEventListener("pointerdown", (event) => { if (!event.target.closest(".menu")) showMenu(null); });
+
+// ---------------------------------------------------------------- right click menu
+
+const contextMenu = $("context-menu");
+
+// entries: [label, what it does]
+function showContextMenu(x, y, entries) {
+  contextMenu.replaceChildren(...entries.map(([label, action]) => {
+    const item = element("button", { textContent: label, onclick: () => { contextMenu.hidden = true; action(); } });
+    item.setAttribute("role", "menuitem");
+    return item;
+  }));
+  contextMenu.hidden = false;
+  contextMenu.style.left = `${Math.max(0, Math.min(x, innerWidth - contextMenu.offsetWidth))}px`;
+  contextMenu.style.top = `${Math.max(0, Math.min(y, innerHeight - contextMenu.offsetHeight))}px`;
+  contextMenu.tabIndex = -1;
+  contextMenu.focus();
+}
+
+contextMenu.onkeydown = (event) => {
+  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+  if (step) moveFocus(contextMenu, step);
+  else if (event.key === "Escape") contextMenu.hidden = true;
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+};
+addEventListener("pointerdown", (event) => { if (!contextMenu.contains(event.target)) contextMenu.hidden = true; });
+addEventListener("blur", () => { contextMenu.hidden = true; });
+// The browser's own menu is only for links. A right click on the map can open a dialog or the menu above, and the
+// browser then takes the click to be on that
+addEventListener("contextmenu", (event) => { if (!event.target.closest("a")) event.preventDefault(); });
 
 // ---------------------------------------------------------------- panels
 
@@ -132,17 +169,30 @@ function askQuestion(title, text, answers, { isHtml = false, isWarning = false }
   return lastQuestion;
 }
 
-// Shows pictures to pick from. choices: [{value, title, picture}], where one with no picture shows its title
-function pickPicture(title, choices, size, picked, pixels = true) {
-  const dialog = $("picker");
-  dialog.querySelector("h3").textContent = title;
-  dialog.querySelector(".choices").replaceChildren(...choices.map((choice) => {
-    const button = element("button", { title: choice.title, onclick: () => { dialog.close(); picked(choice.value); } });
-    button.style.width = button.style.height = `${size}px`;
-    if (choice.picture) button.append(element("img", { loading: "lazy", src: choice.picture, alt: choice.title, className: pixels ? "pixels" : "" }));
-    else button.textContent = choice.title;
+// Gives each choice its place in rows of this many
+const inRows = (choices, across) => choices.map((choice, place) => ({ ...choice, row: Math.floor(place / across), column: place % across }));
+
+// Shows pictures to pick from, and calls picked with the value of the one clicked.
+// pages: [{title, groups}], with a tab for each if there is more than one. first: the number of the one shown first
+// groups: each a list of choices in a grid of its own: {value, title, row, column, picture or else text, taken}
+function pickPicture(title, pages, size, picked, { first = 0, pixels = true } = {}) {
+  const dialog = $("picker"), tabs = dialog.querySelector(".picker-tabs");
+  const buildChoice = ({ value, title, row, column, picture, text, taken }) => {
+    const button = element("button", { title, disabled: Boolean(taken), onclick: () => { dialog.close(); picked(value); } });
+    button.style.gridArea = `${row + 1} / ${column + 1}`;
+    if (picture) button.append(element("img", { loading: "lazy", src: encodeURI(picture), alt: title, className: pixels ? "pixels" : "" }));
+    else button.textContent = text;
     return button;
-  }));
+  };
+  const showPage = (number) => {
+    dialog.querySelector(".choices").replaceChildren(
+      ...pages[number].groups.filter((group) => group.length).map((group) => element("div", { className: "group" }, ...group.map(buildChoice))));
+    [...tabs.children].forEach((tab, place) => tab.classList.toggle("on", place === number));
+  };
+  dialog.querySelector("h3").textContent = title;
+  dialog.style.setProperty("--choice-size", `${size}px`);
+  tabs.replaceChildren(...(pages.length > 1 ? pages.map((page, number) => element("button", { textContent: page.title, onclick: () => showPage(number) })) : []));
+  showPage(first);
   dialog.querySelector(".answers button").onclick = () => dialog.close();
   dialog.showModal();
 }

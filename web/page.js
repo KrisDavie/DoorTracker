@@ -10,10 +10,13 @@ let scene = { rooms: [], icons: [], links: [] };
 let positions = { rooms: [], player: null, pushes: [] };
 const cameras = {}; // by dungeon: {x, y, zoom}, the point at the middle of the view. Changed by moveCamera
 let shown = null; // dungeon's name
-let sceneStale = false, positionsStale = false, frameAsked = false;
+let sceneStale = false, positionsStale = false, heldStale = true, hoverStale = false, frameAsked = false;
 let optionsToSet = {}; // changed in the panels since the last frame
 let playerRoom = null; // title of the room the player was last drawn in
 let frameTimes = [], drawMs = 0;
+let mouse = null; // where the mouse is over the map, from the canvas's top left corner
+let hover = { text: "" }; // what it is over: see hitAt
+let focusedRoom = null; // number of the room it is over. Links that do not touch it are faded
 let press = null; // what the mouse button went down on
 
 // ---------------------------------------------------------------- called by page.py
@@ -27,6 +30,7 @@ globalThis.page = {
     if (name === shown) page.mapChanged();
   },
   roomsMoved() { positionsStale = true; redraw(); },
+  heldChanged() { heldStale = true; page.mapChanged(); },
   ask(title, text, answers, isWarning) { return askQuestion(title, text, JSON.parse(answers), { isHtml: isWarning, isWarning }); },
   warn(title, text) { askQuestion(title, text, ["OK"]); },
   highlightDungeon(name) { for (const tab of $("tabs").children) tab.classList.toggle("player", tab.dataset.name === name); },
@@ -57,8 +61,22 @@ globalThis.page = {
 
 function optionShown() {
   $("fps").hidden = !settings.show_fps;
-  positionsStale = sceneStale = true;
+  showItemsOpen(settings.show_items);
+  positionsStale = sceneStale = heldStale = true; // which items there are goes by the seed's mode
   redraw();
+}
+
+// Laying out a big map can take a few seconds, and the page does nothing else meanwhile
+function showWaitCursor(work) {
+  document.documentElement.classList.add("waiting");
+  // Later, so that the cursor is drawn first
+  setTimeout(() => {
+    try {
+      work();
+    } finally {
+      document.documentElement.classList.remove("waiting");
+    }
+  }, 50);
 }
 
 // ---------------------------------------------------------------- drawing
@@ -86,11 +104,15 @@ function refresh() {
   if (sceneStale) {
     scene = JSON.parse(ui.scene());
     sceneStale = false;
-    positionsStale = true;
+    positionsStale = hoverStale = true;
+    // These have the last scene's numbers
+    hover = { text: "" };
+    focusedRoom = null;
   }
   if (positionsStale) {
     positions = JSON.parse(ui.positions());
     positionsStale = false;
+    for (const link of scene.links) Object.assign(link, linkPath(link));
   }
 }
 
@@ -106,8 +128,13 @@ function frame() {
     positionsStale = true;
   }
   refresh();
+  if (heldStale) {
+    heldStale = false;
+    showHeld(JSON.parse(ui.held()));
+  }
   if (!cameras[shown]) fit();
   followPlayer();
+  if (hoverStale && !press) updateHover();
   const began = performance.now();
   draw();
   drawMs = performance.now() - began;
@@ -166,6 +193,13 @@ function linkPath(link) {
   // The arrow's tip, and the point its line comes from
   const tip = link.arrow === "a" ? { x: ax, y: ay, from: first || second || [bx, by] } : { x: bx, y: by, from: second || first || [ax, ay] };
   return { path, tip };
+}
+
+// The text, or as much of it as fits. In the context's font
+function shorten(value, width) {
+  if (context.measureText(value).width <= width) return value;
+  while (value && context.measureText(`${value}…`).width > width) value = value.slice(0, -1);
+  return `${value}…`;
 }
 
 function drawText(value, x, y, size, colour, align = "left", edge = 0) {
@@ -239,6 +273,30 @@ function drawPushes(zoom) {
   }
 }
 
+// A pushpin on a white disc, 20 across: see _paint_pin in gui/qt/graph_page.py
+function drawPin(left, top) {
+  const disc = (x, y, radius, fill, edge) => {
+    context.beginPath();
+    context.arc(left + x, top + y, radius, 0, 2 * Math.PI);
+    context.fillStyle = fill;
+    context.fill();
+    if (!edge) return;
+    context.lineWidth = 1;
+    context.strokeStyle = edge;
+    context.stroke();
+  };
+  disc(10, 10, 10, "#ffffffeb", "#222");
+  context.lineWidth = 1.6;
+  context.lineCap = "round";
+  context.beginPath();
+  context.moveTo(left + 9.2, top + 10.8);
+  context.lineTo(left + 4, top + 16);
+  context.stroke();
+  context.lineCap = "butt";
+  disc(12, 8, 4.8, "#e53935", "#7a1512");
+  disc(11.8, 6.2, 1.4, "#ff8a80");
+}
+
 function drawRooms(readable) {
   const half = scene.thumb / 2, scale = 512 / scene.thumb;
   scene.rooms.forEach((room, number) => {
@@ -255,17 +313,22 @@ function drawRooms(readable) {
       outline.rect(cx + left, cy + top, wide, tall);
     }
     const hasPlayer = positions.player && positions.player[2] === number;
+    if (room.keptExpanded) {
+      context.lineWidth = 6;
+      context.strokeStyle = "#18c418";
+      context.stroke(outline);
+    }
     context.lineWidth = hasPlayer ? 4 : 2;
     context.strokeStyle = hasPlayer ? "#e60000" : room.colour;
     context.stroke(outline);
     if (room.hidden) drawText("?", cx, cy, 40, "#555", "center");
-    if (room.pinned) drawText("📌", cx + room.pieces[0][2] - 7, cy + room.pieces[0][1] + 8, 11, "white", "center");
+    if (room.pinned) drawPin(cx + room.pieces[0][2] - 23, cy + room.pieces[0][1] + 3);
   });
   if (!readable || !settings.labels) return;
   scene.rooms.forEach((room, number) => {
-    const [cx, cy] = positions.rooms[number], [left, top] = room.pieces[0];
-    if (room.compact) return drawText(room.title, cx, cy, 9, "#111", "center");
+    const [cx, cy] = positions.rooms[number], [left, top, right] = room.pieces[0];
     context.font = "bold 11px system-ui, sans-serif";
+    if (room.compact) return drawText(shorten(room.title, right - left - 6), cx, cy, 11, "#111", "center");
     context.globalAlpha = 0.6;
     context.fillStyle = room.colour;
     context.fillRect(cx + left, cy + top, context.measureText(room.title).width + 7, 15);
@@ -275,11 +338,13 @@ function drawRooms(readable) {
 }
 
 function drawLinks() {
-  for (const link of scene.links) {
-    const { path, tip } = linkPath(link);
-    link.path = path;
-    context.lineWidth = link.interior ? 1.5 : 3;
-    context.strokeStyle = link.colour;
+  const isStrong = (link) => focusedRoom !== null && !link.interior && (link.a === focusedRoom || link.b === focusedRoom);
+  // The strong ones last, over the others
+  for (const link of [...scene.links.filter((link) => !isStrong(link)), ...scene.links.filter(isStrong)]) {
+    const { path, tip } = link, strong = isStrong(link);
+    const colour = focusedRoom === null || link.interior || strong ? link.colour : scene.fadedLink;
+    context.lineWidth = link.interior ? 1.5 : strong ? 4 : 3;
+    context.strokeStyle = colour;
     context.setLineDash(link.dashed ? [7, 5] : []);
     context.stroke(path);
     if (link.arrow) {
@@ -287,10 +352,24 @@ function drawLinks() {
       context.beginPath();
       context.moveTo(tip.x, tip.y);
       for (const side of [-0.4, 0.4]) context.lineTo(tip.x - 16 * Math.cos(angle + side), tip.y - 16 * Math.sin(angle + side));
-      context.fillStyle = link.colour;
+      context.fillStyle = colour;
       context.fill();
     }
   }
+  context.setLineDash([]);
+}
+
+// From the first door of a link being made to the mouse
+function drawLinking() {
+  if (!scene.linking || !mouse) return;
+  const [cx, cy] = positions.rooms[scene.linking.room], [dx, dy] = scene.linking.from;
+  context.lineWidth = 2;
+  context.strokeStyle = scene.linkingColour;
+  context.setLineDash([8, 4]);
+  context.beginPath();
+  context.moveTo(cx + dx, cy + dy);
+  context.lineTo(...worldPoint(mouse));
+  context.stroke();
   context.setLineDash([]);
 }
 
@@ -320,14 +399,24 @@ function drawDoorsAndChecks() {
   context.imageSmoothingEnabled = false;
   scene.rooms.forEach((room, number) => {
     const [cx, cy] = positions.rooms[number];
-    for (const check of room.checks) drawSquare(cx + check.x, cy + check.y, scene.checkSize, check.fill, check.edge, 1.5);
+    for (const check of room.checks) {
+      drawSquare(cx + check.x, cy + check.y, scene.checkSize, check.fill, check.edge, 1.5);
+      const image = check.picture && picture(check.picture);
+      if (image) {
+        const tall = check.pictureHeight, wide = tall * image.naturalWidth / image.naturalHeight;
+        context.globalAlpha = check.pictureOpacity;
+        context.drawImage(image, cx + check.x - wide / 2, cy + check.y - tall / 2, wide, tall);
+        context.globalAlpha = 1;
+      }
+    }
     for (const plate of room.plates) drawPlate(plate, cx + plate.x, cy + plate.y);
     for (const door of room.doors) {
+      const underMouse = door.name === hover.door;
       context.beginPath();
-      context.arc(cx + door.x, cy + door.y, door.radius, 0, 2 * Math.PI);
+      context.arc(cx + door.x, cy + door.y, underMouse ? scene.doorRadius + 2 : door.radius, 0, 2 * Math.PI);
       context.fillStyle = door.fill;
       context.strokeStyle = door.edge;
-      context.lineWidth = door.outline;
+      context.lineWidth = underMouse ? 2.5 : door.outline;
       context.fill();
       context.stroke();
     }
@@ -347,10 +436,8 @@ function drawIcons(readable) {
       context.stroke();
       context.setLineDash([]);
     }
-    context.fillStyle = icon.assumed ? "black" : "white";
-    context.fillRect(x - 10, y - 10, 20, 20);
-    // Reachable is a question mark, which the sheet of icons does not have
-    const image = icon.assumed || icon.picture === "Reachable" ? null : picture(`icons/${icon.picture}.png`);
+    drawSquare(x, y, icon.lobby ? 20 : 18, icon.assumed ? "black" : "white", icon.lobby ? "#111" : "white", icon.lobby ? 2 : 1);
+    const image = icon.assumed || !icon.picture ? null : picture(icon.picture);
     if (image) context.drawImage(image, x - 8, y - 8, 16, 16);
     else drawText("?", x, y, 15, icon.assumed ? "white" : "#111", "center");
     if (icon.lobby && readable) drawText(icon.lobby.replaceAll("_", " "), x, y + (icon.below ? 19 : -19), 10, "white", "center", 3);
@@ -367,9 +454,27 @@ function drawIcons(readable) {
   context.imageSmoothingEnabled = true;
 }
 
+const playerHeads = {};
+// encoded: 16 by 16 pixels of red, green, blue and alpha, in base 64
+function playerHead(encoded) {
+  if (!playerHeads[encoded]) {
+    const pixels = Uint8ClampedArray.from(atob(encoded), (byte) => byte.charCodeAt(0));
+    playerHeads[encoded] = element("canvas", { width: 16, height: 16 });
+    playerHeads[encoded].getContext("2d").putImageData(new ImageData(pixels, 16), 0, 0);
+  }
+  return playerHeads[encoded];
+}
+
+// The player's head, or a cross until it has been read from the game
 function drawPlayer() {
   if (!positions.player) return;
   const [x, y] = positions.player;
+  if (scene.playerHead) {
+    context.imageSmoothingEnabled = false;
+    context.drawImage(playerHead(scene.playerHead), x - 8, y - 8, 16, 16);
+    context.imageSmoothingEnabled = true;
+    return;
+  }
   context.lineWidth = 3;
   context.strokeStyle = "#e60000";
   context.beginPath();
@@ -399,117 +504,221 @@ function draw() {
   drawDoorsAndChecks();
   drawIcons(readable);
   drawPlayer();
+  drawLinking();
 }
 
 // ---------------------------------------------------------------- mouse
 
-function worldPoint(event) {
+// The place on the map at a point of the canvas
+function worldPoint([left, top]) {
   const { x, y, zoom } = cameras[shown];
-  return [(event.offsetX - canvas.clientWidth / 2) / zoom + x, (event.offsetY - canvas.clientHeight / 2) / zoom + y];
+  return [(left - canvas.clientWidth / 2) / zoom + x, (top - canvas.clientHeight / 2) / zoom + y];
 }
 
-function hitAt(event) {
-  refresh();
-  const [x, y] = worldPoint(event);
-  for (const icon of scene.icons) {
+// What is at a point of the canvas: its text, the number of the room it is on if it is on one, and one of icon, door,
+// plate, check or link if it is one of those. link is a number; for one the player did not make it is null
+function hitAt(point) {
+  const [x, y] = worldPoint(point), { zoom } = cameras[shown];
+  const icon = scene.icons.findLast((icon) => {
     const [cx, cy] = positions.rooms[icon.room];
-    if (icon.entranceOnly && Math.abs(cx + icon.x - x) < 11 && Math.abs(cy + icon.y - y) < 11) return { icon: icon.door, room: icon.room, name: icon.door };
-  }
+    return Math.abs(cx + icon.x - x) < 11 && Math.abs(cy + icon.y - y) < 11;
+  });
+  if (icon) return { icon, room: icon.room, text: icon.text };
+
+  // Doors and checks can be hit from a few pixels away, however far out the view is
+  let nearest = Infinity, doorHit = null;
+  scene.rooms.forEach(({ doors }, number) => {
+    const [cx, cy] = positions.rooms[number];
+    for (const door of doors) {
+      const distance = Math.hypot(cx + door.x - x, cy + door.y - y);
+      if (distance < nearest && distance <= Math.max(door.radius, 6 / zoom) + 1) {
+        nearest = distance;
+        doorHit = { door: door.name, room: number, text: door.text };
+      }
+    }
+  });
+  if (doorHit) return doorHit;
   for (let number = scene.rooms.length - 1; number >= 0; number--) {
-    const [cx, cy] = positions.rooms[number], { doors, checks, plates } = scene.rooms[number];
-    const within = (size) => (thing) => Math.abs(cx + thing.x - x) < size / 2 && Math.abs(cy + thing.y - y) < size / 2;
-    const door = doors.find((door) => Math.hypot(cx + door.x - x, cy + door.y - y) < 8);
-    if (door) return { door: door.name, room: number, name: door.name };
-    const plate = plates.find((plate) => within(plate.size)(plate));
-    if (plate) return { plate, room: number, name: plate.name };
-    const check = checks.find(within(scene.checkSize));
-    if (check) return { check: check.name, room: number, name: check.name };
+    const [cx, cy] = positions.rooms[number], { checks, plates, counts } = scene.rooms[number];
+    const within = (thing, reach) => Math.abs(cx + thing.x - x) <= reach && Math.abs(cy + thing.y - y) <= reach;
+    const plate = plates.find((plate) => within(plate, plate.size / 2));
+    if (plate) return { plate, room: number, text: plate.text };
+    const check = checks.find((check) => within(check, Math.max(scene.checkSize / 2, 5 / zoom)));
+    if (check) return { check: check.name, room: number, text: check.text };
+    const count = counts.find(({ x: left, y: top }) => x >= cx + left && x <= cx + left + scene.countSize * 3 && y >= cy + top && y <= cy + top + scene.countSize);
+    if (count) return { room: number, text: count.text, tip: count.text };
   }
+
+  const roomNumber = scene.rooms.findLastIndex(({ pieces }, number) => {
+    const [cx, cy] = positions.rooms[number];
+    return pieces.some(([left, top, right, bottom]) => x >= cx + left && x <= cx + right && y >= cy + top && y <= cy + bottom);
+  });
+  const room = roomNumber < 0 ? undefined : roomNumber;
   // The paths are in map units, so the point is tested with no transform
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);
+  context.setLineDash([]);
   context.lineWidth = 9;
-  const link = scene.links.findIndex((link) => link.tracked && link.path && context.isPointInStroke(link.path, x, y));
+  const link = scene.links.findLastIndex((link) => context.isPointInStroke(link.path, x, y));
   context.restore();
-  if (link >= 0) return { link, name: scene.links[link].name };
-  for (let number = scene.rooms.length - 1; number >= 0; number--) {
-    const [cx, cy] = positions.rooms[number], { pieces, title } = scene.rooms[number];
-    if (pieces.some(([left, top, right, bottom]) => x > cx + left && x < cx + right && y > cy + top && y < cy + bottom)) return { room: number, name: title };
-  }
-  return { name: "" };
+  if (link >= 0) return { link: scene.links[link].tracked ? link : null, room, text: scene.links[link].text };
+  return room === undefined ? { text: "" } : { room, text: scene.rooms[room].text };
+}
+
+const isBackground = (hit) => hit.room === undefined && hit.link === undefined;
+// The door that a click on this is a click on. An annotation covers its door
+const doorOf = ({ door, icon }) => door ?? (icon && !icon.lobby ? icon.door : undefined);
+
+function updateHover() {
+  hoverStale = false;
+  hover = mouse ? hitAt(mouse) : { text: "" };
+  // A link leaves the focus where it was, so that it does not change on the way along one
+  if (hover.link === undefined) focusedRoom = hover.room ?? null;
+  $("hover").textContent = scene.linking ? `${scene.linking.text}   ${hover.text}` : hover.text;
+  canvas.title = hover.tip ?? "";
+}
+
+function mouseMoved(point) {
+  mouse = point;
+  refresh();
+  const before = [hover.door, focusedRoom];
+  updateHover();
+  if (scene.linking || before[0] !== hover.door || before[1] !== focusedRoom) redraw();
 }
 
 const ready = () => cameras[shown];
 
-function clickPlate({ boss, enemy }, undo) {
+// The pickers and menus act on the map they were opened on. Auto-tracking can show another while one is open
+
+function pickBoss(map, tile) {
+  const bosses = contents.bosses.map((name) => ({ value: name, title: name, picture: `bosses/${name}.png` }));
+  pickPicture("Boss", [{ groups: [inRows(bosses, 5)] }], 72, (name) => map.set_boss(ui.tile(...tile), name));
+}
+
+function pickEnemy(map, enemy) {
+  const kinds = contents.enemies.map((kind) => ({ value: kind, title: kind, picture: `enemies/${kind}.png` }));
+  const other = { value: contents.notAnEnemy, title: contents.notAnEnemy, text: contents.notAnEnemy };
+  pickPicture("Enemy", [{ groups: [inRows([...kinds, other], 10)] }], 48, (kind) => map.set_enemy(...enemy, kind));
+}
+
+function pickIcon(map, door) {
+  pickPicture("Annotate door", [{ groups: [contents.icons, JSON.parse(ui.ways_in())] }], 40, (icon) => map.annotate(door, icon));
+}
+
+function pickTile(map, x, y) {
+  const unavailable = new Set(JSON.parse(ui.unavailable_tiles()).map(String));
+  const pages = contents.tilePages.map(({ title, groups }) => ({
+    title,
+    groups: groups.map((group) => group.map((choice) => ({ ...choice, taken: unavailable.has(String(choice.value)) }))),
+  }));
+  const first = Math.max(0, contents.tilePages.findIndex((page) => page.dungeon === shown));
+  pickPicture("Add supertile", pages, 100, (tile) => map.add_tile(ui.tile(...tile), x, y), { first, pixels: false });
+}
+
+function leftClick({ hit, map }) {
+  if (hit.icon?.entranceOnly) map.set_entrance_used(hit.icon.door, true);
+  else if (doorOf(hit)) map.click_door(doorOf(hit));
+  else if (hit.check) tracker.set_collected(hit.check, true);
+  else if (hit.plate?.boss) pickBoss(map, hit.plate.boss);
+  else if (hit.plate && settings.enemy_shuffle) pickEnemy(map, hit.plate.enemy);
+  else if (isBackground(hit)) map.cancel_link();
+}
+
+function middleClick({ hit, map, node, link }) {
+  if (link) {
+    const error = map.toggle_join(link);
+    if (error) $("hover").textContent = error;
+  } else if (node && !hit.icon && !hit.door && hit.link === undefined) map.toggle_expanded(node);
+}
+
+function rightClick({ hit, map, room, node, link }, event) {
   // undefined is None in Python: no pick
-  if (boss) {
-    if (undo) return ui.set_boss(...boss, undefined);
-    pickPicture("Boss", contents.bosses.map((name) => ({ value: name, title: name, picture: `bosses/${name}.png` })), 72, (name) => ui.set_boss(...boss, name));
-  } else if (ui.can_pick_enemies()) {
-    if (undo) return dungeon.set_enemy(...enemy, undefined);
-    const kinds = contents.enemies.map((kind) => ({ value: kind, title: kind, picture: `enemies/${kind}.png` }));
-    const other = { value: contents.notAnEnemy, title: contents.notAnEnemy };
-    pickPicture("Enemy", [...kinds, other], 48, (kind) => dungeon.set_enemy(...enemy, kind));
+  if (hit.icon?.entranceOnly) map.set_entrance_used(hit.icon.door, false);
+  else if (hit.icon) map.remove_annotation(hit.icon.door);
+  else if (hit.door) pickIcon(map, hit.door);
+  else if (hit.check) tracker.set_collected(hit.check, false);
+  else if (hit.plate?.boss) map.set_boss(ui.tile(...hit.plate.boss), undefined);
+  else if (hit.plate) {
+    if (settings.enemy_shuffle) map.set_enemy(...hit.plate.enemy, undefined);
+  } else if (link) map.remove_link(link);
+  else if (node) {
+    showContextMenu(event.clientX, event.clientY, [
+      [room.pinned ? "Unpin" : "Pin in place", () => map.toggle_pinned(node)],
+      ...(room.removable ? [["Remove supertile…", () => map.ask_to_remove(node.tile)]] : []),
+    ]);
+  } else if (isBackground(hit)) {
+    const [x, y] = worldPoint([event.offsetX, event.offsetY]);
+    showContextMenu(event.clientX, event.clientY, [
+      ["Fit to window", fit],
+      ["Re-layout", relayout],
+      ["Unpin all", () => map.unpin_all()],
+      ["Add supertile here…", () => pickTile(map, x, y)],
+    ]);
   }
 }
 
 canvas.onpointerdown = (event) => {
-  if (!ready()) return;
+  if (!ready() || press) return;
   if (event.button === 1) event.preventDefault(); // no autoscroll
   canvas.setPointerCapture(event.pointerId);
-  press = { hit: hitAt(event), button: event.button, at: [event.clientX, event.clientY], moved: false };
+  mouseMoved([event.offsetX, event.offsetY]);
+  press = {
+    hit: hover,
+    map: dungeon,
+    // Not by their numbers, which can be others' by the time the button is let go
+    room: scene.rooms[hover.room],
+    node: hover.room === undefined ? null : ui.node(hover.room),
+    link: hover.link === undefined || hover.link === null ? null : ui.link(hover.link),
+    button: event.button,
+    at: [event.clientX, event.clientY],
+    moved: false,
+  };
 };
 canvas.onpointermove = (event) => {
   if (!ready()) return;
-  if (!press) {
-    $("hover").textContent = hitAt(event).name;
-    return;
-  }
+  if (!press) return mouseMoved([event.offsetX, event.offsetY]);
+  mouse = [event.offsetX, event.offsetY];
   const dx = event.clientX - press.at[0], dy = event.clientY - press.at[1], camera = cameras[shown];
   if (press.button !== 0 || (!press.moved && Math.hypot(dx, dy) < 4)) return;
   press.moved = true;
   press.at = [event.clientX, event.clientY];
-  if (press.hit.room !== undefined) ui.drag(press.hit.room, dx / camera.zoom, dy / camera.zoom);
+  if (press.node) press.map.drag(press.node, dx / camera.zoom, dy / camera.zoom);
   else moveCamera(camera.x - dx / camera.zoom, camera.y - dy / camera.zoom, camera.zoom);
 };
 canvas.onpointerup = (event) => {
-  if (!press) return;
-  const { hit, button, moved } = press;
+  if (!press || event.button !== press.button) return;
+  const ended = press;
   press = null;
-  if (moved) dungeon.drop();
-  else if (hit.link !== undefined) {
-    if (button === 1) {
-      const error = ui.toggle_join(hit.link);
-      if (error) $("hover").textContent = error;
-    }
-    if (button === 2) ui.remove_link(hit.link);
-  } else if (button === 0 && event.ctrlKey) {
-    if (hit.room !== undefined) ui.toggle_pinned(hit.room);
-  } else if (button === 0 || button === 2) {
-    // A click sets something, and a right click takes it back
-    const undo = button === 2;
-    if (hit.icon) dungeon.set_entrance_used(hit.icon, !undo);
-    else if (hit.plate) clickPlate(hit.plate, undo);
-    else if (hit.check) tracker.set_collected(hit.check, !undo);
-    else if (hit.door && !undo) dungeon.click_door(hit.door);
-    else if (!hit.name && !undo) dungeon.cancel_link();
-  }
+  if (ended.moved) ended.map.drop();
+  else if (ended.button === 1) middleClick(ended);
+  else if (ended.button === 2) rightClick(ended, event);
+  else if (ended.button === 0 && event.ctrlKey) {
+    if (ended.node) ended.map.toggle_pinned(ended.node);
+  } else if (ended.button === 0) leftClick(ended);
 };
-canvas.oncontextmenu = (event) => event.preventDefault();
+canvas.onpointercancel = () => {
+  press?.map.drop();
+  press = null;
+};
+canvas.onpointerleave = () => { if (ready() && !press) mouseMoved(null); };
 canvas.onwheel = (event) => {
   event.preventDefault();
   if (!ready()) return;
   // The point under the mouse stays there
-  const camera = cameras[shown], [x, y] = worldPoint(event);
+  const camera = cameras[shown], [x, y] = worldPoint([event.offsetX, event.offsetY]);
   const zoom = Math.min(Math.max(camera.zoom * Math.exp(-event.deltaY / 600), 0.1), 8), scale = camera.zoom / zoom;
   moveCamera(x + (camera.x - x) * scale, y + (camera.y - y) * scale, zoom);
 };
 canvas.ondblclick = (event) => {
-  if (!ready() || hitAt(event).name) return;
-  const [x, y] = worldPoint(event);
-  const rooms = JSON.parse(ui.rooms_to_add()).map(({ tile, title }) => ({ value: tile, title, picture: `rooms/${tile.join("_")}.webp` }));
-  pickPicture("Add supertile", rooms, 100, (tile) => ui.add_tile(...tile, x, y), false);
+  if (!ready()) return;
+  mouseMoved([event.offsetX, event.offsetY]);
+  const door = doorOf(hover);
+  if (door) {
+    const place = dungeon.place_beyond(door);
+    if (!place) return;
+    dungeon.cancel_link();
+    pickTile(dungeon, ...place);
+  } else if (isBackground(hover)) pickTile(dungeon, ...worldPoint(mouse));
 };
 new ResizeObserver(redraw).observe(canvas);
 
@@ -553,9 +762,20 @@ addEventListener("keydown", (event) => {
 });
 addEventListener("pagehide", () => tracker?.save_now());
 
+function relayout() {
+  const map = dungeon;
+  showWaitCursor(() => map.relayout());
+}
+
+function setOption(name, value) {
+  if (contents.slowOptions.includes(name)) return showWaitCursor(() => tracker.set_option(name, value));
+  optionsToSet[name] = value;
+  redraw();
+}
+
 const actions = {
   fit,
-  relayout: () => dungeon.relayout(),
+  relayout,
   tracking: (on) => tracker.set_tracking(on),
   reconnect: () => tracker.set_tracking(true),
   device: (uri) => tracker.pick_device(uri),
@@ -573,7 +793,14 @@ async function start() {
   tracker = ui.tracker;
   contents = JSON.parse(ui.contents());
   settings = contents.settings;
-  buildPanels(contents.panels, settings, (name, value) => { optionsToSet[name] = value; redraw(); }, actions);
+  buildPanels(contents.panels, settings, setOption, actions);
+  buildItems(contents.items, {
+    clickSlot: (number, step) => ui.click_slot(number, step),
+    clickHearts: (step) => tracker.click_hearts(step),
+    clickSmallKeys: (name, step) => tracker.click_small_keys(name, step),
+    clickBigKey: (name, step) => tracker.click_big_key(name, step),
+    toggle: () => tracker.set_option("show_items", !settings.show_items),
+  });
   $("help").append(...Object.entries(contents.about).map(([title, html]) => {
     const item = element("button", { textContent: title, onclick: () => askQuestion(title, html, ["OK"], { isHtml: true }) });
     item.setAttribute("role", "menuitem");

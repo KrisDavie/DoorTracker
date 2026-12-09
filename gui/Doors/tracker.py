@@ -13,13 +13,28 @@ from typing import Any, Protocol
 import yaml
 
 import sni_tracker
-from data.doors_data import dungeon_lobbies, eg_tile_multiuse
+from data.doors_data import dungeon_lobbies, eg_tile_multiuse, mandatory_tiles
 from data.doors_sprite_data import all_dungeon_lobbies
 from data.worlds_data import dungeon_worlds
 from gui.Doors import drawing, seed_settings, spoiler
 from gui.Doors.checks import DROPS, Drop, checks
-from gui.Doors.graph_model import GraphModel, Link, TileState
-from gui.Doors.logic import COMPASSES, MAPS, SWORDLESS, Progress, events_held, items_held, small_keys
+from gui.Doors.graph_model import THUMB, GraphModel, Link, TileState
+from gui.Doors.items import Slot, clicked
+from gui.Doors.layout import LINK_GAP
+from gui.Doors.logic import (
+    BIG_KEYS,
+    COMPASSES,
+    FIRST_HEARTS,
+    HEARTS,
+    MAPS,
+    SWORDLESS,
+    Progress,
+    events_held,
+    hearts_held,
+    items_held,
+    small_keys,
+    with_hearts,
+)
 from gui.Doors.options import (
     COUNTED,
     DEFAULT_SETTINGS,
@@ -33,7 +48,7 @@ from gui.Doors.options import (
     parse_settings,
     right_kind,
 )
-from gui.Doors.rooms import DOORS, INTERIOR_DOORS, Node, Tile
+from gui.Doors.rooms import DOORS, INTERIOR_DOORS, WHOLE, Node, Tile, door_vector
 from gui.Doors.seed_map import SeedMap
 
 # The map is autosaved this long after its last change, in seconds
@@ -274,6 +289,10 @@ class DungeonMap:
         self.model.unpin_all()
         self.changed()
 
+    def entrances_taken(self) -> set[str]:
+        """The dungeon entrances that are on a door already."""
+        return {lobby.lobby for lobby in self.model.lobby_doors if lobby.lobby in all_dungeon_lobbies}
+
     def annotate(self, door: str, icon: str) -> None:
         self.model.annotate(door, icon, all_dungeon_lobbies)
         self.changed()
@@ -302,10 +321,29 @@ class DungeonMap:
                 used[tile] = used.get(tile, 0) + 1
         return {tile for tile, count in used.items() if count >= eg_tile_multiuse.get(tile, 1)} | set(self.tiles)
 
+    def place_beyond(self, door: str) -> tuple[float, float] | None:
+        """Where to add a supertile for a door to lead to. None if the door is linked already, or is an interior one."""
+        if self.model.has_target(door) or door in INTERIOR_DOORS:
+            return None
+        x, y = self.model.port(door)
+        dx, dy = door_vector(door) or (1, 0)
+        reach = THUMB / 2 + LINK_GAP
+        return x + dx * reach, y + dy * reach
+
     def add_tile(self, tile: Tile, x: float, y: float) -> None:
         # Added by hand: show it lit
         if self.model.add_tile(tile, has_been_lit=True, at=(x, y)):
             self.changed()
+
+    def can_remove(self, tile: Tile) -> bool:
+        """Whether the map can do without a supertile. The dungeon's own first rooms stay."""
+        return tile not in mandatory_tiles[self.model.tab_world]
+
+    async def ask_to_remove(self, tile: Tile) -> None:
+        """Remove a supertile if the user confirms it."""
+        question = f"Remove {WHOLE.title(Node(*tile))} and every link, lobby and annotation on it?"
+        if await self.tracker.ui.ask("Remove supertile", question, YES, NO, warning=True) == YES:
+            self.remove_tile(tile)
 
     def remove_tile(self, tile: Tile) -> None:
         if self.model.remove_tile(tile):
@@ -819,6 +857,23 @@ class Tracker:
             dungeon.model.held_changed()
         self.ui.held_changed()
         self.save_later()
+
+    # Clicks in the items panel. step: 1 for a click, -1 for a right click
+
+    def click_slot(self, slot: Slot, step: int) -> None:
+        self.set_held(clicked(slot, self.progress.items, step), self.progress.small_keys)
+
+    def click_hearts(self, step: int) -> None:
+        hearts = min(len(HEARTS), max(FIRST_HEARTS, hearts_held(self.progress.items) + step))
+        self.set_held(with_hearts(self.progress.items, hearts), self.progress.small_keys)
+
+    def click_small_keys(self, dungeon: str, step: int) -> None:
+        keys = max(0, self.progress.small_keys.get(dungeon, 0) + step)
+        self.set_held(self.progress.items, self.progress.small_keys | {dungeon: keys})
+
+    def click_big_key(self, dungeon: str, step: int) -> None:
+        """Either click takes the key or gives it back."""
+        self.set_held(self.progress.items ^ {BIG_KEYS[dungeon]}, self.progress.small_keys)
 
     def drops_left(self, tile: Tile) -> list[Drop]:
         """The pots, and the enemies, of a supertile that are checks and still to be had.

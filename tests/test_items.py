@@ -6,10 +6,11 @@ from typing import Any
 from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 
-from DoorsTracker import IconPicker
 from gui.Doors import seed_settings
 from gui.Doors.checks import checks
+from gui.Doors.choices import ICON_ROWS
 from gui.Doors.graph_model import CheckState
+from gui.Doors.items import BIG_KEY_PICTURE, DONE, ITEMS, PICTURE_NAMES, PLACES, SHORT_NAMES, SLOTS, clicked, picture_file
 from gui.Doors.logic import (
     BIG_KEYS,
     BOTTLES,
@@ -26,13 +27,14 @@ from gui.Doors.logic import (
     items_held,
     small_keys,
 )
-from gui.qt.items_panel import BIG_KEY_PICTURE, CELL, DONE, ITEMS, PICTURE_NAMES, SHORT_NAMES, SLOTS, clicked, picture, picture_file, slot_picture
+from gui.qt.items_panel import CELL, picture, slot_picture
 
 # After the tracker's own modules, which make the randomizer importable
 from ALttPDoorRandomizer.BaseClasses import CollectionState  # noqa: E402
 
 
 def test_every_item_read_has_a_place_and_a_picture():
+    assert [slot for slot, _place in PLACES if slot not in DONE] == SLOTS
     placed = [item for slot in SLOTS for item in slot.items]
     # A dungeon's big key is in its column of keys; its map and compass are read and not shown
     assert sorted(placed) == sorted(READABLE - {*BIG_KEYS.values(), *MAPS.values(), *COMPASSES.values()})
@@ -45,7 +47,7 @@ def test_every_item_read_has_a_place_and_a_picture():
 
 
 def test_every_item_can_be_put_on_a_door():
-    offered = [name for row in IconPicker.ROWS for name in row]
+    offered = [name for row in ICON_ROWS for name in row]
     assert set(ITEMS) <= set(offered)
     assert len(offered) == len(set(offered))
 

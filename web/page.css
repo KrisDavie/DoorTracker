@@ -12,16 +12,20 @@ body { margin: 0; height: 100vh; display: flex; flex-direction: column; backgrou
 button, select, input { font: inherit; }
 button { color: inherit; cursor: pointer; }
 button:disabled { cursor: default; opacity: 0.5; }
+[hidden] { display: none !important; }
+.waiting, .waiting * { cursor: wait !important; }
 
-/* The menu bar */
+/* The menu bar, and the map's right click menu */
 header { display: flex; align-items: center; }
 .menu { position: relative; }
 .menu > button { background: none; border: none; padding: 5px 10px; }
 .menu > button:hover, .menu > button[aria-expanded="true"] { background: var(--hover); }
-.menu > div { display: none; position: absolute; z-index: 3; min-width: 210px; padding: 4px 0; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 12px #0008; }
+[role="menu"] { position: absolute; z-index: 3; padding: 4px 0; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 12px #0008; outline: none; }
+.menu > [role="menu"] { display: none; min-width: 210px; }
 .menu > button[aria-expanded="true"] + div { display: block; }
-.menu > div button { display: flex; justify-content: space-between; width: 100%; padding: 5px 14px 5px 28px; background: none; border: none; text-align: left; white-space: nowrap; }
-.menu > div button:hover, .menu > div button:focus-visible { background: var(--hover); outline: none; }
+[role="menu"] button { display: flex; justify-content: space-between; width: 100%; padding: 5px 14px 5px 28px; background: none; border: none; text-align: left; white-space: nowrap; }
+#context-menu button { padding-left: 14px; }
+[role="menu"] button:hover, [role="menu"] button:focus-visible { background: var(--hover); outline: none; }
 .menu kbd { margin-left: 24px; color: var(--faint); font: inherit; }
 [role="menuitemcheckbox"] { position: relative; }
 [role="menuitemcheckbox"][aria-checked="true"]::before { content: "✓"; position: absolute; left: 11px; }
@@ -33,10 +37,11 @@ header { display: flex; align-items: center; }
 #fps { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* The dungeons */
-#tabs { display: flex; flex-wrap: wrap; padding: 0 4px; }
-#tabs button { background: none; border: none; border-bottom: 2px solid transparent; padding: 4px 10px 4px 16px; color: var(--faint); position: relative; }
-#tabs button:hover, #tabs button.on { color: var(--text); }
-#tabs button.on { border-bottom-color: var(--text); }
+#tabs, .picker-tabs { display: flex; flex-wrap: wrap; padding: 0 4px; }
+#tabs button, .picker-tabs button { background: none; border: none; border-bottom: 2px solid transparent; padding: 4px 10px; color: var(--faint); }
+#tabs button { padding-left: 16px; position: relative; }
+#tabs button:hover, #tabs button.on, .picker-tabs button:hover, .picker-tabs button.on { color: var(--text); }
+#tabs button.on, .picker-tabs button.on { border-bottom-color: var(--text); }
 #tabs button.player::before { content: ""; position: absolute; left: 5px; top: 9px; border: 4px solid transparent; border-left: 7px solid var(--text); border-right: none; }
 
 main { flex: 1; min-height: 0; position: relative; }
@@ -50,7 +55,6 @@ canvas { position: absolute; width: 100%; height: 100%; touch-action: none; }
 #panel-tabs button[aria-expanded="true"] { border-bottom-color: var(--text); }
 #light { display: inline-block; width: 8px; height: 8px; margin-left: 5px; border-radius: 50%; }
 .panel { display: flex; gap: 20px; padding: 9px 12px 11px; }
-.panel[hidden] { display: none; }
 .column { display: grid; grid-template-columns: auto auto; gap: 6px 10px; align-content: start; align-items: center; }
 .column > .wide { grid-column: 1 / -1; }
 .heading { color: var(--faint); }
@@ -64,6 +68,31 @@ canvas { position: absolute; width: 100%; height: 100%; touch-action: none; }
 .row button, .answers button { padding: 3px 9px; background: #2d3139; border: 1px solid var(--line); border-radius: 3px; }
 .row button:hover:enabled, .answers button:hover { background: var(--hover); }
 
+/* The items panel, over the bottom right corner. A click beside its tab goes to the map */
+#items { position: absolute; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: flex-end; pointer-events: none; user-select: none; }
+#items > * { pointer-events: auto; background: var(--panel); border-top-left-radius: 6px; }
+#items button { padding: 0; border: none; }
+#items-tab { width: 36px; height: 16px; display: flex; align-items: center; justify-content: center; }
+#items-tab::before { content: ""; border: 5px solid transparent; border-bottom: 7px solid var(--text); border-top: none; }
+#items-tab[aria-expanded="true"]::before { transform: rotate(180deg); }
+#items-body { padding: 9px 9px 4px; }
+#items-body button { background: none; }
+.item-grid { display: grid; grid-template-columns: repeat(8, 32px); grid-auto-rows: 32px; gap: 2px; justify-content: center; }
+.cell { position: relative; display: flex; justify-content: center; width: 32px; height: 32px; }
+.cell img { height: 32px; }
+.cell.two img { position: absolute; height: 16px; left: 8px; transform: translateX(-50%); top: 0; image-rendering: pixelated; }
+.cell.two img + img { left: 24px; top: 16px; }
+.unlit img { filter: grayscale(1) opacity(0.4); }
+.count, .hearts { position: absolute; font-size: 13px; font-weight: bold; line-height: 1; color: white; text-shadow: 1px 1px black, -1px -1px black, 1px -1px black, -1px 1px black; }
+.count { right: 2px; bottom: 1px; }
+.hearts { top: 50%; left: 50%; transform: translate(-50%, -50%); }
+.keys { display: flex; justify-content: space-between; margin-top: 4px; }
+.keys > div { display: flex; flex-direction: column; align-items: center; width: 18px; }
+.keys span { font-size: 10px; }
+.keys button { width: 18px; min-height: 16px; }
+.keys .none { color: #6a6a72; }
+.keys img { display: block; height: 16px; margin: auto; image-rendering: pixelated; }
+
 dialog { max-width: 500px; background: #2d3139; color: var(--text); border: 1px solid var(--line); border-radius: 5px; }
 dialog::backdrop { background: #0008; }
 dialog h3 { margin: 0 0 8px; }
@@ -71,9 +100,13 @@ dialog a { color: #8ab8ff; }
 .text { margin-bottom: 14px; }
 .plain { white-space: pre-line; }
 .answers { display: flex; gap: 6px; justify-content: flex-end; }
-#picker { max-width: 80vw; }
-.choices { display: flex; flex-wrap: wrap; gap: 3px; max-height: 70vh; overflow: auto; margin-bottom: 10px; }
-.choices button { padding: 2px; background: var(--panel); border: 1px solid transparent; }
-.choices button:hover { border-color: var(--text); }
+#picker { max-width: 90vw; }
+.picker-tabs { margin-bottom: 8px; }
+.choices { max-height: 70vh; overflow: auto; margin-bottom: 10px; }
+.group { display: grid; grid-auto-columns: var(--choice-size); grid-auto-rows: var(--choice-size); gap: 3px; }
+.group + .group { margin-top: 12px; }
+.choices button { min-width: 0; padding: 2px; background: var(--panel); border: 1px solid transparent; }
+.choices button:hover:enabled { border-color: var(--text); }
+.choices button:disabled { opacity: 0.25; }
 .choices img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .choices .pixels { image-rendering: pixelated; }

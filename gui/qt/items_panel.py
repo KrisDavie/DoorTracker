@@ -1,116 +1,37 @@
 """The items panel: the game's item menu with what the player holds lit, and each dungeon's keys. It floats over a
-corner of the map, and its tab hides it."""
+corner of the map, and its tab hides it. What is in it is in gui/Doors/items.py."""
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from functools import cache
-from pathlib import Path
+from functools import cache, partial
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPainterPath, QPalette, QPixmap, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QGridLayout, QHBoxLayout, QLabel, QLayout, QVBoxLayout, QWidget
 
-from gui.Doors.logic import (
-    BIG_KEYS,
-    BOTTLES,
-    FIRST_HEARTS,
-    HEARTS,
-    MAGIC_BARS,
-    OPEN_FLOODGATE,
-    SHINING_LIGHT,
-    ZELDA_DELIVERED,
-    Progress,
-    hearts_held,
-    with_hearts,
+from gui.Doors.items import (
+    BIG_KEY_PICTURE,
+    EQUIPMENT,
+    HEART_PICTURE,
+    HEARTS_PLACE,
+    OWN_PICTURES,
+    PLACES,
+    SHORT_NAMES,
+    Slot,
+    is_shown,
+    picture_file,
+    slot_contents,
 )
-from gui.Doors.randomizer import FOLDER
+from gui.Doors.logic import BIG_KEYS, hearts_held
+from gui.Doors.tracker import Tracker
 
-PICTURES = FOLDER / "data" / "itemgfx"  # the randomizer's own, 32 pixels high
-# The tracker's own pictures, for what the randomizer has none of: name -> file. From CodeTracker (data/attic/LICENSE)
-OWN_PICTURES = {name: Path(__file__).parent.parent.parent / "data" / "attic" / f"{name}.png" for name in ("attic", "attic-opened")}
 CELL = 32
 KEY_CELL = 18  # width of a dungeon's column of keys
 PANEL_COLOUR = "#16161a"  # near the black of the game's menu, which the pictures are drawn for
 TEXT_COLOUR = "#f0f0f0"
 CORNER = 6  # radius of the rounded corners
-# item -> its picture's name, where that is not the item's
-PICTURE_NAMES = {
-    "Blue Boomerang": "Boomerang",
-    "Bombs": "Bomb",
-    "Bug Catching Net": "Bug Net",
-    "Cane of Somaria": "Somaria",
-    "Cane of Byrna": "Byrna",
-    "Cape": "Magic Cape",
-    "Titans Mitts": "Titans Mitt",
-    "Red Shield": "Fire Shield",
-    "Magic Upgrade (1/2)": "Half Magic",
-    "Magic Upgrade (1/4)": "Quarter Magic",
-    **dict.fromkeys(BOTTLES, "Bottle"),
-    OPEN_FLOODGATE: "Whirlpool",
-    ZELDA_DELIVERED: "Zelda (Head)",
-    SHINING_LIGHT: "attic-opened",
-}
-BIG_KEY_PICTURE = "Big Key"
-
-
-@dataclass(frozen=True)
-class Slot:
-    """One place in the grid, and the items that can be in it."""
-
-    items: tuple[str, ...]
-    together: bool = False  # the items share it; otherwise each takes the place of the one before
-    start: str | None = None  # picture of what the player has in it from the start
-    empty: str | None = None  # picture greyed out while none of its items is held, where that is not its first item's
-    counted: bool = False  # each item is one more of the same thing, up to four: how many are held is put on it
-
-
-def one(item: str) -> Slot:
-    return Slot((item,))
-
-
-# The grid of items in the game's menu, and what the menu shows apart from it: abilities and equipment
-MENU = [
-    [one("Bow"), Slot(("Blue Boomerang", "Red Boomerang"), together=True), one("Hookshot"), one("Bombs"), Slot(("Mushroom", "Magic Powder"), together=True)],
-    [one("Fire Rod"), one("Ice Rod"), one("Bombos"), one("Ether"), one("Quake")],
-    [one("Lamp"), one("Hammer"), Slot(("Shovel", "Ocarina"), together=True), one("Bug Catching Net"), one("Book of Mudora")],
-    [Slot(tuple(BOTTLES), counted=True), one("Cane of Somaria"), one("Cane of Byrna"), one("Cape"), one("Magic Mirror")],
-]
-ABILITIES = [one("Pegasus Boots"), Slot(("Power Glove", "Titans Mitts")), one("Flippers"), one("Moon Pearl")]
-UPGRADES = [Slot(tuple(MAGIC_BARS))]
-EQUIPMENT = [
-    Slot(("Fighter Sword", "Master Sword", "Tempered Sword", "Golden Sword")),
-    Slot(("Blue Shield", "Red Shield", "Mirror Shield")),
-    Slot(("Blue Mail", "Red Mail"), start="Green Mail"),
-]
-SLOTS = [slot for row in (*MENU, ABILITIES, EQUIPMENT, UPGRADES) for slot in row]
-# Not items: what has been done, under the upgrades
-DONE = [one(OPEN_FLOODGATE), Slot((SHINING_LIGHT,), empty="attic"), one(ZELDA_DELIVERED)]
 SWORDS = EQUIPMENT[0].items  # each one's picture has its level on it, 1 to 4
 NUMBER_FROM = 18  # that number is right of this and below it, in a picture 32 across
 NUMBER_EDGE = 2  # how far the edge put round it reaches: one of the picture's own pixels, which are doubled
-# A counted slot's items are one item, however many of it
-ITEMS = [item for slot in SLOTS for item in (*([slot.start] if slot.start else []), *(slot.items[:1] if slot.counted else slot.items))]
-# The tracker's name for a dungeon -> what the keys strip calls it, in the order of the tabs
-SHORT_NAMES = {
-    "Hyrule_Castle": "HC",
-    "Eastern_Palace": "EP",
-    "Desert_Palace": "DP",
-    "Tower_of_Hera": "TH",
-    "Castle_Tower": "AT",
-    "Palace_of_Darkness": "PD",
-    "Swamp_Palace": "SP",
-    "Skull_Woods": "SW",
-    "Thieves_Town": "TT",
-    "Ice_Palace": "IP",
-    "Misery_Mire": "MM",
-    "Turtle_Rock": "TR",
-    "Ganons_Tower": "GT",
-}
-
-
-def picture_file(name: str) -> Path:
-    """The file of a picture: one of the tracker's own, or else one of the randomizer's item pictures."""
-    return OWN_PICTURES.get(name) or PICTURES / f"{name}.gif"
 
 
 @cache
@@ -146,17 +67,16 @@ def greyed(lit: QPixmap) -> QPixmap:
 
 
 def slot_picture(slot: Slot, held: frozenset[str], screen_ratio: float = 1.0) -> QPixmap:
-    """What a slot shows for the items held. Greyed out when none of its items are held and it has no picture to
-    start with.
+    """What a slot shows for the items held.
 
     screen_ratio: the screen's device pixels per logical pixel; see picture().
     """
-    held_items = [item for item in slot.items if item in held]
-    if slot.together and len(held_items) == 2:
-        cell = draw_two_picture_cell(held_items)
+    contents = slot_contents(slot, held)
+    if len(contents.pictures) == 2:
+        cell = draw_two_picture_cell(contents.pictures)
     else:
-        cell = draw_single_picture_cell(slot, held_items, screen_ratio)
-    return cell if held_items or slot.start else greyed(cell)
+        cell = draw_single_picture_cell(contents.pictures[0], contents.count, screen_ratio)
+    return cell if contents.lit else greyed(cell)
 
 
 def make_empty_cell(pixel_ratio: float = 1.0) -> QPixmap:
@@ -167,39 +87,33 @@ def make_empty_cell(pixel_ratio: float = 1.0) -> QPixmap:
     return cell
 
 
-def draw_two_picture_cell(items: list[str]) -> QPixmap:
-    """A cell with the pictures of two items in opposite corners, each at half size, which is the size the game
-    draws them. Only the randomizer's pictures are drawn this way, so the cell's device pixel ratio is 1."""
+def draw_two_picture_cell(names: list[str]) -> QPixmap:
+    """A cell with two pictures in opposite corners, each at half size, which is the size the game draws them. Only
+    the randomizer's pictures are drawn this way, so the cell's device pixel ratio is 1."""
     cell = make_empty_cell()
     painter = QPainter(cell)
-    for item, offset in zip(items, (0, CELL // 2)):
-        full_size = picture(PICTURE_NAMES.get(item, item))
+    for name, offset in zip(names, (0, CELL // 2)):
+        full_size = picture(name)
         half_size = full_size.scaled(full_size.width() // 2, full_size.height() // 2, Qt.AspectRatioMode.IgnoreAspectRatio, Qt.TransformationMode.FastTransformation)
         painter.drawPixmap(offset + (CELL // 2 - half_size.width()) // 2, offset, half_size)
     painter.end()
     return cell
 
 
-def draw_single_picture_cell(slot: Slot, held_items: list[str], screen_ratio: float) -> QPixmap:
-    """A cell with one picture, centred: that of the last of the slot's items that is held, with the number held
-    drawn on it if the slot is counted. With none held, the picture the slot starts with, or its empty picture, or
-    else its first item's.
+def draw_single_picture_cell(name: str, count: int, screen_ratio: float) -> QPixmap:
+    """A cell with one picture, centred, and a count drawn on it unless that is 0.
 
     The cell has the picture's device pixel ratio: 1 for the randomizer's pictures, which the label then scales for
     the screen, and the screen's for the tracker's own.
     """
-    if held_items:
-        name = PICTURE_NAMES.get(held_items[-1], held_items[-1])
-    else:
-        name = slot.start or slot.empty or PICTURE_NAMES.get(slot.items[0], slot.items[0])
     pixmap = picture(name, screen_ratio)
     cell = make_empty_cell(pixmap.devicePixelRatio())
     painter = QPainter(cell)
     # Positions are in logical pixels, 0 to CELL, whatever the cell's device pixel ratio
     left = (CELL - round(pixmap.deviceIndependentSize().width())) // 2
     painter.drawPixmap(left, 0, pixmap)
-    if slot.counted and held_items:
-        painter.drawPixmap(0, 0, number(len(held_items)))
+    if count:
+        painter.drawPixmap(0, 0, number(count))
     painter.end()
     return cell
 
@@ -228,7 +142,7 @@ def hearts_picture(count: int) -> QPixmap:
     """A heart container with how many the player has written on it."""
     cell = make_empty_cell()
     painter = QPainter(cell)
-    heart = picture("Heart Container")
+    heart = picture(HEART_PICTURE)
     painter.drawPixmap((CELL - heart.width()) // 2, 0, heart)
     font = QFont()
     font.setPixelSize(13)
@@ -242,37 +156,19 @@ def hearts_picture(count: int) -> QPixmap:
     return cell
 
 
-def states(slot: Slot) -> list[frozenset[str]]:
-    """What can be held of a slot's items, in the order that clicking goes through."""
-    if slot.together:
-        first, second = slot.items
-        return [frozenset(), frozenset({first}), frozenset({second}), frozenset({first, second})]
-    # A better sword is held along with the lesser ones, as the game's own count has it
-    return [frozenset(slot.items[:count]) for count in range(len(slot.items) + 1)]
-
-
-def clicked(slot: Slot, held: frozenset[str], step: int) -> frozenset[str]:
-    """What is held after a click on a slot (step 1) or a right click (step -1)."""
-    choices = states(slot)
-    mine = held & frozenset(slot.items)
-    now = choices.index(mine) if mine in choices else 0
-    return (held - mine) | choices[(now + step) % len(choices)]
-
-
 class Cell(QLabel):
     """A picture or a number that a click or a right click adjusts."""
 
-    def __init__(self, pressed: Callable[[object, int], None], what: object):
-        """pressed(what, step): this was clicked (step 1) or right clicked (step -1)."""
+    def __init__(self, pressed: Callable[[int], None]):
+        """pressed(step): this was clicked (step 1) or right clicked (step -1)."""
         super().__init__()
         self.pressed = pressed
-        self.what = what
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            self.pressed(self.what, 1)
+            self.pressed(1)
         elif event.button() == Qt.MouseButton.RightButton:
-            self.pressed(self.what, -1)
+            self.pressed(-1)
 
 
 def spread(columns: Sequence[QLayout]) -> QHBoxLayout:
@@ -327,24 +223,16 @@ class Body(QWidget):
 
 
 class ItemsPanel(QWidget):
-    def __init__(
-        self,
-        parent: QWidget,
-        progress: Progress,
-        toggled: Callable[[bool], None],
-        changed: Callable[[frozenset[str], dict[str, int]], None],
-    ):
-        """progress: its items and small keys are shown.
+    def __init__(self, parent: QWidget, tracker: Tracker, toggled: Callable[[bool], None]):
+        """tracker: the items and small keys in its progress are shown, and a click changes them.
         toggled(open): the tab was clicked, to open the panel or to close it.
-        changed(items, small keys): a click in the panel asks for these to be held.
         """
         super().__init__(parent)
         column = QVBoxLayout(self)
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(0)
-        self.progress = progress
+        self.progress = tracker.progress
         self.toggled = toggled
-        self.changed = changed
         self.tab = Tab()
         # A method, not a lambda: Qt would keep a lambda that holds this panel alive, and with it the window
         self.tab.clicked.connect(self._tab_clicked)
@@ -362,30 +250,18 @@ class ItemsPanel(QWidget):
         inside.setContentsMargins(9, 9, 9, 4)
         inside.setSpacing(4)
 
-        self.slots: list[tuple[Slot, QLabel]] = []
-
-        def cell(slot: Slot) -> QLabel:
-            label = Cell(self._pressed, slot)
-            label.setFixedSize(CELL, CELL)
-            self.slots.append((slot, label))
-            return label
-
         grid = QGridLayout()
         grid.setSpacing(2)
         inside.addLayout(grid)
-        for row, slots in enumerate(MENU):
-            for place, slot in enumerate(slots):
-                grid.addWidget(cell(slot), row, place)
-        # To the right of the menu's grid: a column of abilities, one of equipment and one of upgrades
-        for place, slots in enumerate((ABILITIES, EQUIPMENT, UPGRADES)):
-            for row, slot in enumerate(slots):
-                grid.addWidget(cell(slot), row, len(MENU[0]) + place)
-        for row, slot in enumerate(DONE):
-            grid.addWidget(cell(slot), len(UPGRADES) + row, len(MENU[0]) + 2)
-        # Under the equipment: how many hearts
-        self.hearts = Cell(self._pressed, "hearts")
+        self.slots: list[tuple[Slot, QLabel]] = []
+        for slot, place in PLACES:
+            label = Cell(partial(tracker.click_slot, slot))
+            label.setFixedSize(CELL, CELL)
+            grid.addWidget(label, *place)
+            self.slots.append((slot, label))
+        self.hearts = Cell(tracker.click_hearts)
         self.hearts.setFixedSize(CELL, CELL)
-        grid.addWidget(self.hearts, len(EQUIPMENT), len(MENU[0]) + 1)
+        grid.addWidget(self.hearts, *HEARTS_PLACE)
 
         small = QFont(self.font())
         small.setPixelSize(10)
@@ -395,7 +271,7 @@ class ItemsPanel(QWidget):
         self.no_big_key = greyed(self.big_key)
         columns = []
         for dungeon, short in SHORT_NAMES.items():
-            name, count, key = QLabel(short), Cell(self._pressed, ("small keys", dungeon)), Cell(self._pressed, ("big key", dungeon))
+            name, count, key = QLabel(short), Cell(partial(tracker.click_small_keys, dungeon)), Cell(partial(tracker.click_big_key, dungeon))
             name.setFont(small)
             column = QVBoxLayout()
             column.setSpacing(0)
@@ -412,32 +288,16 @@ class ItemsPanel(QWidget):
     def _tab_clicked(self) -> None:
         self.toggled(self.body.isHidden())
 
-    def _pressed(self, what: object, step: int) -> None:
-        """A slot, the hearts, a dungeon's small keys or its big key was clicked (step 1) or right clicked (step -1)."""
-        items, small_keys = self.progress.items, dict(self.progress.small_keys)
-        if isinstance(what, Slot):
-            items = clicked(what, items, step)
-        elif what == "hearts":
-            items = with_hearts(items, min(len(HEARTS), max(FIRST_HEARTS, hearts_held(items) + step)))
-        elif isinstance(what, tuple):
-            kind, dungeon = what
-            if kind == "big key":
-                items = items ^ {BIG_KEYS[dungeon]}
-            else:
-                small_keys[dungeon] = max(0, small_keys.get(dungeon, 0) + step)
-        self.changed(items, small_keys)
-
     def mousePressEvent(self, event):
         # A click between the pictures is not a click on the map under the panel
         event.accept()
 
     mouseReleaseEvent = mouseDoubleClickEvent = mousePressEvent
 
-    def show_slot(self, item: str, shown: bool) -> None:
-        """Show or hide the cell of the slot an item is in."""
+    def show_mode(self, mode: str) -> None:
+        """Show the slots that a seed of this mode has."""
         for slot, label in self.slots:
-            if item in slot.items:
-                label.setVisible(shown)
+            label.setVisible(is_shown(slot, mode))
 
     def set_open(self, is_open: bool) -> None:
         """Show everything, or only the tab."""
@@ -450,9 +310,8 @@ class ItemsPanel(QWidget):
         """Light what progress holds."""
         items = self.progress.items
         for slot, label in self.slots:
-            mine = [item for item in slot.items if item in items]
             label.setPixmap(slot_picture(slot, items, self.devicePixelRatioF()))
-            label.setToolTip(", ".join(mine if slot.together else mine[-1:]) or slot.start or slot.items[0])
+            label.setToolTip(slot_contents(slot, items).tip)
         hearts = hearts_held(items)
         self.hearts.setPixmap(hearts_picture(hearts))
         self.hearts.setToolTip(f"{hearts} hearts")

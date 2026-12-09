@@ -20,23 +20,48 @@ sys.path.insert(0, str(ROOT))
 from PIL import Image, ImageDraw  # noqa: E402
 
 # What page.py imports, so that sys.modules then has every file the page needs
+import gui.Doors.choices  # noqa: E402, F401
+import gui.Doors.hover  # noqa: E402, F401
 import gui.Doors.tracker  # noqa: E402, F401
-from data.doors_sprite_data import ITEM_SHEET_PATH, POT_PATH, all_icons  # noqa: E402
+from data.doors_sprite_data import CHICKEN, ITEM_SHEET_PATH, POT_PATH, all_icons  # noqa: E402
 from data.room_bounds import room_bounds  # noqa: E402
-from gui.Doors import bosses, kill_rooms  # noqa: E402
+from gui.Doors import bosses, items, kill_rooms  # noqa: E402
 from gui.Doors.rooms import SUPERTILES  # noqa: E402
+from pictures import icon_path, item_path  # noqa: E402
 
 
 def build_python() -> None:
     imported = {Path(module.__file__).resolve() for module in list(sys.modules.values()) if getattr(module, "__file__", None)}
     files = {file for file in imported if file.suffix == ".py" and file.is_relative_to(ROOT) and not file.is_relative_to(ROOT / ".venv")}
-    files.discard(WEB / "build.py")
+    files -= {WEB / "build.py", WEB / "pictures.py"}
     files |= set((ROOT / "ALttPDoorRandomizer/source/enemizer").glob("*.yaml"))
     with zipfile.ZipFile(DIST / "python.zip", "w", zipfile.ZIP_DEFLATED) as bundle:
         for file in sorted(files):
             bundle.write(file, file.relative_to(ROOT))
-        for name in ("page.py", "grpc_web.py"):
+        for name in ("page.py", "grpc_web.py", "pictures.py"):
             bundle.write(WEB / name, name)
+
+
+def item_picture(name: str) -> Image.Image:
+    with Image.open(items.picture_file(name)) as picture:
+        return picture.convert("RGBA")
+
+
+def build_item_pictures() -> None:
+    (DIST / "items").mkdir()
+    slots = [*items.SLOTS, *items.DONE]
+    names = {items.PICTURE_NAMES.get(item, item) for slot in slots for item in slot.items}
+    names |= {name for slot in slots for name in (slot.start, slot.empty) if name}
+    for name in names | {items.SMALL_KEY_PICTURE, items.BIG_KEY_PICTURE, items.HEART_PICTURE}:
+        item_picture(name).save(DIST / item_path(name))
+    shutil.copy(ROOT / "data/attic/LICENSE", DIST / "items" / "attic-LICENSE.txt")
+    # As an icon on a door: at half size, the size the game draws it, on black
+    for item in (*items.ITEMS, CHICKEN):
+        whole = item_picture(items.PICTURE_NAMES.get(item, item))
+        half = whole.resize((whole.width // 2, whole.height // 2), Image.Resampling.NEAREST)
+        icon = Image.new("RGBA", (16, 16), "black")
+        icon.alpha_composite(half, ((16 - half.width) // 2, (16 - half.height) // 2))
+        icon.save(DIST / icon_path(item))
 
 
 def build_pictures() -> None:
@@ -54,8 +79,9 @@ def build_pictures() -> None:
     (DIST / "icons").mkdir()
     with Image.open(ITEM_SHEET_PATH) as sheet:
         for name, (row, column) in all_icons.items():
-            sheet.crop((column * 16, row * 16, column * 16 + 16, row * 16 + 16)).save(DIST / "icons" / f"{name}.png")
-    shutil.copy(POT_PATH, DIST / "icons" / "Pot.png")
+            sheet.crop((column * 16, row * 16, column * 16 + 16, row * 16 + 16)).save(DIST / icon_path(name))
+    build_item_pictures()  # some are in place of the sheet's, as in the desktop window
+    shutil.copy(POT_PATH, DIST / icon_path("Pot"))
     (DIST / "bosses").mkdir()
     with Image.open(bosses.SHEET_PATH) as sheet:
         for place, name in enumerate(bosses.BOSSES):
@@ -68,8 +94,9 @@ def main() -> None:
     DIST.mkdir()
     build_python()
     build_pictures()
-    for name in ("index.html", "page.css", "menus.js", "page.js"):
+    for name in ("index.html", "page.css", "menus.js", "items.js", "page.js"):
         shutil.copy(WEB / name, DIST / name)
+    shutil.copy(ROOT / "data/JankerTracker.ico", DIST / "favicon.ico")
     print(f"{DIST}: {sum(file.stat().st_size for file in DIST.rglob('*') if file.is_file()) / 1e6:.1f} MB", flush=True)
     if "--serve" in sys.argv:
         handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=DIST)

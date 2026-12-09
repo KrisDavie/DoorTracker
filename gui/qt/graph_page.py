@@ -5,7 +5,7 @@ from __future__ import annotations
 import contextlib
 import math
 import time
-from collections import Counter, deque
+from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -35,23 +35,20 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsView,
     QMenu,
-    QMessageBox,
     QToolTip,
     QVBoxLayout,
     QWidget,
 )
 
-from data.doors_data import mandatory_tiles
 from data.doors_sprite_data import ITEM_SHEET_PATH, POT_PATH, REACHABLE
 from data.room_bounds import room_bounds
-from gui.Doors import bosses, drawing, kill_rooms
-from gui.Doors.drawing import BOSS_SIZE, COUNT_SIZE, one_way
+from gui.Doors import bosses, drawing, hover, kill_rooms
+from gui.Doors.drawing import BOSS_SIZE, COUNT_SIZE, KEY_PICTURES
 from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, Edge, EnemySpot, GraphModel
-from gui.Doors.layout import LINK_GAP
-from gui.Doors.logic import ZELDA_DELIVERED
-from gui.Doors.rooms import DUNGEON_BACKGROUNDS, INTERIOR_DOORS, WHOLE, EdgeKind, Node, Tile, door_vector, entrance_only, supertile
+from gui.Doors.items import ITEMS, PICTURE_NAMES
+from gui.Doors.rooms import DUNGEON_BACKGROUNDS, EdgeKind, Node, Tile, entrance_only, supertile
 from gui.Doors.style import BACKGROUND, DOOR_RADIUS, DOOR_SELECTED, DOOR_STYLES, EDGE_FADED, OUTLINE, PLAYER, dungeon_colour, lighten
-from gui.qt.items_panel import BIG_KEY_PICTURE, ITEMS, PICTURE_NAMES, ItemsPanel, picture
+from gui.qt.items_panel import ItemsPanel, picture
 
 if TYPE_CHECKING:
     from DoorsTracker import MainWindow
@@ -60,9 +57,6 @@ if TYPE_CHECKING:
 MIN_ZOOM, MAX_ZOOM = 0.1, 8.0
 WORLD = 1_000_000  # scene half-extent
 PLAYER_HEAD = 16.0  # side of the player's head, world units: one for each of its pixels
-CHECK_EDGE = 1.5  # how much of the square shows round a picture in it
-POT_EDGE = 2.0  # and round a pot
-KEY_PICTURES = {"enemy": "Small Key", "big key": BIG_KEY_PICTURE}  # a dropped key's kind -> the randomizer's picture
 PLATE_EDGE = 0.75  # how much of its plate shows round a boss, or one of a kill room's enemies
 # Drawing order of the scene's items, bottom to top. Items with the same value stack in the order they were added.
 # Z_DOORS is one DoorsItem per node; its child items draw over it: the icons on its doors, then its counts
@@ -545,11 +539,9 @@ class DoorsItem(QGraphicsItem):
             # square's colour shows through around them
             shown = page.assets.pot() if check.kind == "pot" else picture(KEY_PICTURES[check.kind]) if check.kind in KEY_PICTURES else None
             if shown is not None:
-                # As big as fits inside the square's edge, in the picture's own shape. A pot is on its stand, which
-                # hides the square behind it, so it is given more edge
-                tall = CHECK_SIZE - 2 * (POT_EDGE if check.kind == "pot" else CHECK_EDGE)
+                tall = drawing.check_picture_height(check.kind)
                 wide = tall * shown.width() / shown.height()
-                painter.setOpacity(0.35 if check.name in page.model.progress.collected else 1.0)
+                painter.setOpacity(drawing.COLLECTED_OPACITY if check.name in page.model.progress.collected else 1.0)
                 draw_pixel_art(painter, QRectF(check.x - wide / 2, check.y - tall / 2, wide, tall), shown)
                 painter.setOpacity(1.0)
         # A boss room's boss. Until the player has picked it, a skull with a question mark on the corner
@@ -961,10 +953,9 @@ class GraphPage(QWidget):
 
         self.status = top.status
         # The items held, over the bottom right corner of the map. Its tab opens and closes it in every tab
-        self.items_panel = ItemsPanel(self.view, self.tracker.progress, self._items_tab_clicked, self.tracker.set_held)
+        self.items_panel = ItemsPanel(self.view, self.tracker, self._items_tab_clicked)
         self.items_panel.set_open(self.settings["show_items"])
-        # Only a standard seed has Zelda to deliver
-        self.items_panel.show_slot(ZELDA_DELIVERED, self.settings["mode"] == "standard")
+        self.items_panel.show_mode(self.settings["mode"])
         self._place_items_panel()
         # The View panel's FPS box. The readout is in the row above the tabs: a widget over the map makes the map
         # redraw whenever it changes, which would add to the count
@@ -1015,7 +1006,7 @@ class GraphPage(QWidget):
             self.items_panel.set_open(value)
             self._place_items_panel()
         elif name == "mode":
-            self.items_panel.show_slot(ZELDA_DELIVERED, value == "standard")
+            self.items_panel.show_mode(value)
         elif name == "show_checks":
             self.rebuild()
         elif name == "show_repulsion":
@@ -1349,14 +1340,10 @@ class GraphPage(QWidget):
         hit = self.hit_at(event)
         scene_pos = self.view.mapToScene(event.position().toPoint())
         if hit.door is not None:
-            door = hit.door
-            if self.model.has_target(door) or door in INTERIOR_DOORS:
-                return
-            self.dungeon.cancel_link()
-            x, y = self.model.port(door)
-            direction = door_vector(door) or (1, 0)
-            reach = THUMB / 2 + LINK_GAP
-            self.add_tile_from_picker(x + direction[0] * reach, y + direction[1] * reach)
+            place = self.dungeon.place_beyond(hit.door)
+            if place is not None:
+                self.dungeon.cancel_link()
+                self.add_tile_from_picker(*place)
         elif hit == Hit():
             self.add_tile_from_picker(scene_pos.x(), scene_pos.y())
 
@@ -1390,48 +1377,29 @@ class GraphPage(QWidget):
             self.hot_door = hit.door
             self._repaint_doors()
         if hit.door is not None:
-            door = hit.door
-            target = model.link_map().get(door)
-            text = door + (f"  →  {target}" if target else "")
-            if door in model.special_doors:
-                text += f"   [{model.special_doors[door]}]"
-            focus = model.rooms.node(door)
+            text = hover.door_text(model, hit.door)
+            focus = model.rooms.node(hit.door)
         elif hit.edge is not None:
-            edge = hit.edge
-            way = one_way(model, edge)
-            text = f"{way[0]}  →  {way[1]}" if way else f"{edge.a}  ↔  {edge.b}"
-            if edge.link in model.blocks.joined:
-                text += "   (joined — middle click to split)"
-            elif edge.link is not None and model.join_offset(edge.a, edge.b) is not None:
-                text += "   (middle click to join)"
-            elif edge.link is None and model.rooms.node(edge.a) != model.rooms.node(edge.b):
-                if edge.kind in (EdgeKind.WARP, EdgeKind.HOLE):
-                    # The far end is a port, not a door: name the room it lands in
-                    text = f"{edge.a}  →  {model.rooms.title(model.rooms.node(edge.b))}"
-                if edge.kind is EdgeKind.WARP:
-                    text += "   (warp)"
+            text = hover.edge_text(model, hit.edge)
             focus = self._focus
         elif hit.node is not None:
             node = hit.node
             if hit.check is not None:
-                text = hit.check + ("   (collected)" if hit.check in self.model.progress.collected else "")
+                text = hover.check_text(model, hit.check)
             elif hit.boss is not None:
-                text = f"Boss: {model.boss_of(hit.boss) or '?'}"
+                (boss,) = [boss for boss in model.boss_spots(node) if boss.tile == hit.boss]
+                text = hover.boss_text(boss)
             elif hit.enemy is not None:
-                (kind,) = [enemy.kind for enemy in self._doors[node].enemies if (enemy.room, enemy.number) == hit.enemy]
-                text = f"{hit.enemy[0]}: {kind or '?'}"
+                (enemy,) = [enemy for enemy in self._doors[node].enemies if (enemy.room, enemy.number) == hit.enemy]
+                text = hover.enemy_text(enemy)
             elif hit.count is not None:
-                # What the count is counting, by name
-                (counted,) = [count.drops for count in self.dungeon.counts(node) if count.kind == hit.count]
-                named = Counter(drop.what for drop in counted)
-                text = tip = ", ".join(name if count == 1 else f"{count} {name}" for name, count in named.items())
-            elif model.is_hidden_dark(node.tile):
-                text = "Dark room"
+                (counted,) = [count for count in self.dungeon.counts(node) if count.kind == hit.count]
+                text = tip = hover.count_text(counted)
             else:
-                text = f"{', '.join(model.rooms.regions(node)[:4]) or model.rooms.title(node)}   (EG {node.x},{node.y})"
+                text = hover.node_text(model, node)
             focus = node
         elif hit.icon is not None:
-            text = f"{hit.icon}: {model.special_doors.get(hit.icon, '')}"
+            text = hover.icon_text(model, hit.icon)
             focus = model.rooms.node(hit.icon)
         else:
             text, focus = "", None
@@ -1444,7 +1412,7 @@ class GraphPage(QWidget):
             else:
                 self._tip_timer.stop()
         if self.dungeon.selected_door:
-            text = f"Linking {self.dungeon.selected_door} — click another door (Esc to cancel)   {text}"
+            text = f"{hover.linking_text(self.dungeon.selected_door)}   {text}"
         if text != self.status.text():
             self.status.setText(text)
         if self._press is None and focus != self._focus:
@@ -1478,7 +1446,7 @@ class GraphPage(QWidget):
         elif hit.icon is not None and entrance_only(hit.icon):
             dungeon.set_entrance_used(hit.icon, False)
         elif hit.door is not None:
-            icon = self.top.pick_icon(model.tab_world, {lobby.lobby for lobby in model.lobby_doors})
+            icon = self.top.pick_icon(model.tab_world, dungeon.entrances_taken())
             if icon:
                 dungeon.annotate(hit.door, icon)
         elif hit.edge is not None:
@@ -1493,7 +1461,7 @@ class GraphPage(QWidget):
             menu = QMenu(self)
             pin = menu.addAction("Unpin" if node in model.fixed else "Pin in place")
             remove = None
-            if node.tile not in mandatory_tiles[model.tab_world]:
+            if dungeon.can_remove(node.tile):
                 menu.addSeparator()
                 remove = menu.addAction("Remove supertile…")
             chosen = menu.exec(event.globalPosition().toPoint())
@@ -1501,7 +1469,7 @@ class GraphPage(QWidget):
             if chosen is pin:
                 dungeon.toggle_pinned(node)
             elif chosen is not None and chosen is remove:
-                self.remove_tile(node.tile)
+                self.top.run(dungeon.ask_to_remove(node.tile))
         else:
             menu = QMenu(self)
             menu.addAction("Fit to window", self.fit_view)
@@ -1518,18 +1486,6 @@ class GraphPage(QWidget):
     def _refresh_reach(self):
         if self._reach is not None and self._reach.isVisible():
             self._reach.refresh()
-
-    def remove_tile(self, tile: Tile) -> None:
-        # Also removes its links, lobbies and icons: confirm first
-        answer = QMessageBox.question(
-            self,
-            "Remove supertile",
-            f"Remove {WHOLE.title(Node(*tile))} and every link, lobby and annotation on it?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if answer == QMessageBox.StandardButton.Yes:
-            self.dungeon.remove_tile(tile)
 
     def add_tile_from_picker(self, x: float, y: float) -> None:
         tile = self.top.pick_eg_tile(self.dungeon)
