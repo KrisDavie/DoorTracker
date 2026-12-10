@@ -2,4 +2,6 @@
 **/*.psd
 build/*
 dist/*
+web/dist/
 upx*/*
+.venv/

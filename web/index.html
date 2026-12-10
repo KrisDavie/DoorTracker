@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The build ID. It is added to the URLs of the files the page loads: see build.py -->
+<meta name="build" content="{{build}}">
+<title>Janker Door Tracker</title>
+<link rel="icon" href="favicon.ico">
+<link rel="stylesheet" href="page.css?{{build}}">
+</head>
+<body>
+<header>
+  <div class="menu">
+    <button aria-haspopup="menu" aria-expanded="false">File</button>
+    <div role="menu">
+      <button role="menuitem" id="new">New</button>
+      <button role="menuitem" id="open">Open Tracker Data<kbd>Ctrl+O</kbd></button>
+      <button role="menuitem" id="save">Save Tracker Data<kbd>Ctrl+S</kbd></button>
+      <button role="menuitemcheckbox" id="autosave" aria-checked="false">Autosave</button>
+    </div>
+  </div>
+  <div class="menu">
+    <button aria-haspopup="menu" aria-expanded="false">Help</button>
+    <div role="menu" id="help"></div>
+  </div>
+  <span id="status">Loading...</span>
+</header>
+<div id="info"><span id="hover"></span><span id="fps" hidden></span></div>
+<nav id="tabs"></nav>
+<main>
+  <canvas id="map"></canvas>
+  <aside id="panels"><div id="panel-tabs"></div></aside>
+  <aside id="items" hidden><button id="items-tab" aria-label="Items" aria-expanded="true"></button><div id="items-body"></div></aside>
+</main>
+<div id="context-menu" role="menu" hidden></div>
+<dialog id="question"><h3></h3><div class="text"></div><div class="answers"></div></dialog>
+<dialog id="picker"><h3></h3><div class="picker-tabs"></div><div class="choices"></div><div class="answers"><button>Cancel</button></div></dialog>
+<input id="file" type="file" hidden>
+<script id="pyodide" src="https://cdn.jsdelivr.net/pyodide/v{{pyodide}}/full/pyodide.js"></script>
+<script src="menus.js?{{build}}"></script>
+<script src="items.js?{{build}}"></script>
+<script src="page.js?{{build}}"></script>
+</body>
+</html>

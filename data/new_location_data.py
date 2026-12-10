@@ -1,3 +1,12 @@
+from typing import TypedDict
+
+
+class ItemSpot(TypedDict):
+    x: float
+    y: float
+    loc_type: str
+
+
 lightworld_coordinates = {
     "Links House": {"x": 279.5, "y": 353.5},
     "Desert Palace Entrance (South)": {"x": 37.5, "y": 407.5},
@@ -87,7 +96,7 @@ lightworld_coordinates = {
     "Kakariko Gamble Game": {"x": 109.5, "y": 359.5},
 }
 
-lightworld_items = {
+lightworld_items: dict[str, ItemSpot] = {
     "Bombos Tablet": {"x": 111.5, "y": 470.5, "loc_type": "chest"},
     "Bottle Merchant": {"x": 48.5, "y": 237.5, "loc_type": "chest"},
     "Desert Ledge": {"x": 12.0, "y": 467.0, "loc_type": "chest"},
@@ -164,7 +173,7 @@ darkworld_coordinates = {
     "Dark Lake Hylia Shop": {"x": 331.5, "y": 411.0},
 }
 
-darkworld_items = {
+darkworld_items: dict[str, ItemSpot] = {
     "Bumper Cave Ledge": {"x": 174.5, "y": 79.5, "loc_type": "chest"},
     "Catfish": {"x": 457.5, "y": 87.5, "loc_type": "chest"},
     "Digging Game": {"x": 29.0, "y": 351.5, "loc_type": "chest"},
@@ -364,8 +373,8 @@ underworld_items = {
         "Skull Woods - Prize": {"x": 387, "y": 381, "loc_type": "prize"},
     },
     (10, 2): {
-        "Palace of Darkness - The Arena - Bridge": {"x": 456, "y": 369, "loc_type": "chest"},
-        "Palace of Darkness - The Arena - Ledge": {"x": 376, "y": 360, "loc_type": "chest"},
+        "Palace of Darkness - The Arena - Bridge": {"x": 376, "y": 360, "loc_type": "chest"},
+        "Palace of Darkness - The Arena - Ledge": {"x": 456, "y": 369, "loc_type": "chest"},
         "PoD Arena Main Pot #1": {"x": 328, "y": 200, "loc_type": "pot"},
         "PoD Arena Main Pot #2": {"x": 328, "y": 312, "loc_type": "pot"},
     },
@@ -952,7 +961,7 @@ underworld_items = {
         "Ganons Tower - Hope Room - Left": {"x": 312, "y": 73, "loc_type": "chest"},
         "Ganons Tower - Hope Room - Right": {"x": 456, "y": 73, "loc_type": "chest"},
         "Ganons Tower - Big Chest": {"x": 128, "y": 392, "loc_type": "chest"},
-        "Ganons Tower - Bob's Torch": {"x": 456, "y": 441, "loc_type": "chest"},
+        "Ganons Tower - Bob's Chest": {"x": 456, "y": 441, "loc_type": "chest"},
         "GT Hope Room Pot #2": {"x": 456, "y": 200, "loc_type": "pot"},
         "GT Bob's Room Pot #3": {"x": 312, "y": 328, "loc_type": "pot"},
         "GT Bob's Room Pot #4": {"x": 376, "y": 328, "loc_type": "pot"},
@@ -1679,8 +1688,6 @@ underworld_items = {
         "Dark World Hammer Peg Cave Pot #4": {"x": 152, "y": 408, "loc_type": "pot"},
     }
 }
-
-supertile_overrides = []
 
 underworld_categories = {
     (2, 0): "Escape",
