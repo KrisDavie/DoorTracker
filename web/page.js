@@ -795,7 +795,11 @@ async function pythonMemory(zip) {
     const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", zip)).join(".");
     madeFrom = `${hash} ${$("pyodide").src} ${navigator.userAgent}`;
     const kept = await cache.match("python-memory");
-    if (kept?.headers.get("Made-From") === madeFrom) return new Uint8Array(await kept.arrayBuffer());
+    if (kept?.headers.get("Made-From") === madeFrom) {
+      const memory = new Uint8Array(await kept.arrayBuffer());
+      // Pyodide loads one that is cut short without a check, and can then wait for ever
+      if (memory.length === Number(kept.headers.get("Size"))) return memory;
+    }
   } catch (error) {
     cache = null; // the browser does not let the page keep anything
     console.warn(error);
@@ -804,7 +808,7 @@ async function pythonMemory(zip) {
   unpack(python, zip);
   python.runPython("import preload");
   const memory = python.makeMemorySnapshot();
-  cache?.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom } })).catch(console.warn);
+  cache?.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom, Size: memory.length } })).catch(console.warn);
   return memory;
 }
 
