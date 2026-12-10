@@ -128,10 +128,23 @@ PANELS: dict[str, list[list[tuple[str, list[Row]]]]] = {
                     Option("compass_reveals", "Compass Reveals Bosses", "Once a dungeon's compass is held, each boss room on its tab shows its boss"),
                     Buttons((("reveal_all", "Cheat: Reveal All Tiles"),)),
                 ],
-            )
+            ),
+            (
+                "Autosave",
+                [
+                    Option("autosaves_kept", "Seeds kept", "How many seeds' maps are autosaved. Past this, the oldest are deleted", slider=(1, 100, 1)),
+                ],
+            ),
         ]
     ],
 }
+# The Tracking panel's buttons, a dropdown's refresh button among them, which Tracker.press does
+TRACKING_BUTTONS = [
+    name
+    for _heading, rows in PANELS["Tracking"][0]
+    for row in rows
+    for name in ([name for name, _label in row.buttons] if isinstance(row, Buttons) else [row.refresh] if isinstance(row, Dropdown) and row.refresh else [])
+]
 OPTIONS = {
     row.name: row for columns in PANELS.values() for column in columns for _heading, rows in column for row in rows if isinstance(row, Option)
 }
@@ -149,6 +162,7 @@ COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
 # What is kept between launches, and its value on a first launch. A saved setting not listed here is ignored
 DEFAULT_SETTINGS: dict[str, Any] = {
     "autosave": True,
+    "autosaves_kept": 20.0,  # see Tracker._keep_autosaves. A float, as each slider's setting is
     "tab": None,  # dungeon of the selected tab
     "window": None,  # QWidget.saveGeometry(), as hex
     "show_items": True,  # the items panel is open; its tab changes this

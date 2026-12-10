@@ -1,11 +1,14 @@
 """Mouse handling in the map view, driven with real mouse events."""
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
-from PySide6.QtGui import QTransform
+from PySide6.QtGui import QImage, QTransform
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from gui.Doors import mouse
+from data.doors_sprite_data import REACHABLE
+from gui.Doors import mouse, pictures
+from gui.Doors.bosses import BOSSES
+from gui.Doors.kill_rooms import PICKS, PICTURES
 from gui.Doors.mouse import Hit
 from gui.Doors.rooms import DOORS, SUPERTILES
 from gui.qt.graph_page import CountsItem, DoorsItem, IconItem, PlayerItem
@@ -125,6 +128,27 @@ def test_clicking_an_annotation_clicks_the_door_under_it(window, app, monkeypatc
     monkeypatch.setattr(page.dungeon, "add_tile", lambda tile, x, y: places.append((x, y)))
     QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
     assert places == [page.dungeon.place_beyond(door)]
+
+
+def test_the_window_has_each_picture_at_the_size_it_draws_it(window):
+    assets = window.assets
+    tile = next(tile for tile in SUPERTILES if pictures.has_dead_rooms(tile))
+    assert assets.tile(tile, 512).width() == 512 and assets.tile(tile, 100, trimmed=True).width() == 128
+    # Trimmed, it is another picture
+    assert assets.tile(tile, 512).toImage() != assets.tile(tile, 512, trimmed=True).toImage()
+    assert assets.thumbnail(tile, 100).width() == 100
+    for shown in (assets.icon("Bow"), assets.icon("Skull"), assets.icon(REACHABLE)):
+        assert shown is not None and (shown.width(), shown.height()) == (16, 16)
+    assert assets.boss(BOSSES[0]).width() == 32
+    assert not assets.pot().isNull()
+    # A picture is as its file has it, what is see-through included
+    def pixels(image):
+        # As they are drawn: one that is wholly see-through has no colour
+        drawn = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
+        return [drawn.pixelColor(x, y).rgba() for y in range(drawn.height()) for x in range(drawn.width())]
+
+    for kind in PICKS:
+        assert pixels(assets.enemy(kind).toImage()) == pixels(QImage(str(PICTURES / f"{kind}.png"))), kind
 
 
 def test_a_rooms_right_click_menu_pins_it(window, app):

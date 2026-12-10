@@ -110,6 +110,12 @@ class MemoryStorage(dict):
     def write(self, name, text):
         self[name] = text
 
+    def names(self):
+        return list(self)
+
+    def remove(self, name):
+        self.pop(name, None)
+
     def location(self, name):
         return name
 

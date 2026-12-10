@@ -2,16 +2,19 @@
 of pots and enemies, and the colours of checks, bosses and enemies. The desktop window and the web page both draw this.
 """
 
-from collections.abc import Sequence
+import math
+from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass
 
+from data.room_bounds import room_bounds
 from gui.Doors import style
 from gui.Doors.checks import Drop
-from gui.Doors.graph_model import CHECK_SIZE, LOBBY_REACH, BossSpot, Edge, EnemySpot, GraphModel
+from gui.Doors.graph_model import CHECK_SIZE, LOBBY_REACH, THUMB, BossSpot, Edge, EnemySpot, GraphModel
 from gui.Doors.items import BIG_KEY_PICTURE, SMALL_KEY_PICTURE
 from gui.Doors.kill_rooms import NA
-from gui.Doors.rooms import DOORS, EdgeKind, Node, door_direction, door_vector
+from gui.Doors.rooms import DOORS, EdgeKind, Node, door_direction, door_vector, supertile
 
+SUPERTILE = 512  # side of a supertile, in the game's pixels: what a player's position is in
 BOSS_SIZE = 12.0  # side of a boss room's boss
 COUNT_SIZE = 6  # height of a room's counts of pots and enemies
 KEY_PICTURES = {"enemy": SMALL_KEY_PICTURE, "big key": BIG_KEY_PICTURE}  # a dropped key's kind -> its picture in the items panel
@@ -76,10 +79,16 @@ def one_way(model: GraphModel, edge: Edge) -> tuple[str, str] | None:
     return (b, a) if backwards else (a, b)
 
 
+def drawn_nodes(model: GraphModel) -> list[Node]:
+    """The nodes drawn: those on the map that have a place. A part of a split supertile can keep its place after it
+    stops being on the map."""
+    return [node for node in model.nodes() if node in model.pos]
+
+
 def lines(model: GraphModel) -> list[Line]:
     link_colours = dict(zip(model.door_links, style.link_colours(len(model.door_links))))
     found = []
-    for edge in model.edges():
+    for edge in model.edges(known=set(drawn_nodes(model))):
         node_a, node_b = model.rooms.node(edge.a), model.rooms.node(edge.b)
         joined = edge.link in model.blocks.joined
         if edge.kind is EdgeKind.WARP:
@@ -110,12 +119,57 @@ def lines(model: GraphModel) -> list[Line]:
     return found
 
 
+LINK_REACH = 60.0  # how far a line goes out from a door before it bends, at most
+LOOP_REACH = 30.0  # at least that far, for a line between two doors of one node
+BOW = 0.3  # how far a bowed line curves out sideways, as a share of its length
+
+
+@dataclass(frozen=True)
+class Curve:
+    """Where a Line is drawn: from start to end, bent by no control point, one (a quadratic curve) or two (a cubic)."""
+
+    start: Vector
+    controls: tuple[Vector, ...]
+    end: Vector
+    arrow: tuple[Vector, Vector] | None  # for a one-way line: its arrow's tip, and a point the arrow points away from
+
+
+def curve(line: Line, pos: Mapping[Node, Sequence[float]]) -> Curve:
+    """A line, between where its nodes are. It goes out from each door the way the door faces, if it faces one."""
+    ax, ay = pos[line.node_a][0] + line.offset_a[0], pos[line.node_a][1] + line.offset_a[1]
+    bx, by = pos[line.node_b][0] + line.offset_b[0], pos[line.node_b][1] + line.offset_b[1]
+    length = math.hypot(bx - ax, by - ay)
+    reach = min(LINK_REACH, length / 2.2)
+    if line.node_a == line.node_b:
+        reach = max(reach, LOOP_REACH)
+    first = None if line.facing_a is None else (ax + line.facing_a[0] * reach, ay + line.facing_a[1] * reach)
+    second = None if line.facing_b is None else (bx + line.facing_b[0] * reach, by + line.facing_b[1] * reach)
+    if first is not None and second is not None and line.bowed and length > 1:
+        # Out to one side, the same side whichever way round the line is
+        side_x, side_y = -(by - ay) / length, (bx - ax) / length
+        if side_y < 0 or (side_y == 0 and side_x < 0):
+            side_x, side_y = -side_x, -side_y
+        bow = length * BOW
+        first = (first[0] + side_x * bow, first[1] + side_y * bow)
+        second = (second[0] + side_x * bow, second[1] + side_y * bow)
+    controls = tuple(point for point in (first, second) if point is not None)
+    arrow = None
+    if line.one_way is not None:
+        # The curve leaves its tip towards the control point nearest it
+        if line.one_way == (line.edge.b, line.edge.a):
+            arrow = ((ax, ay), controls[0] if controls else (bx, by))
+        else:
+            arrow = ((bx, by), controls[-1] if controls else (ax, ay))
+    return Curve((ax, ay), controls, (bx, by), arrow)
+
+
 def door_icons(model: GraphModel) -> list[DoorIcon]:
     lobbies = {lobby.door: lobby.lobby for lobby in model.lobby_doors}
+    drawn = set(drawn_nodes(model))
     found = []
     for door, icon in model.special_doors.items():
         # A file can name doors this version does not know
-        if door not in DOORS or model.rooms.node(door) not in model.pos:
+        if door not in DOORS or model.rooms.node(door) not in drawn:
             continue
         x, y = model.port_offset(door)
         lobby = lobbies.get(door)
@@ -144,6 +198,48 @@ def counts(model: GraphModel, node: Node, drops_left: Sequence[Drop]) -> list[Co
         if counted:
             found.append(Count(kind, left + 3, bottom - 3 - (COUNT_SIZE + 1) * len(found) - COUNT_SIZE, counted))
     return found
+
+
+@dataclass(frozen=True)
+class DoorLook:
+    fill: str
+    edge: str
+    radius: float
+    outline: float  # the edge's width
+
+
+def door_look(model: GraphModel, door: str, selected: bool) -> DoorLook:
+    """How a door's dot is drawn: by the door's state, or as the first door of a link being made."""
+    if selected:
+        return DoorLook(style.DOOR_SELECTED, style.OUTLINE, style.DOOR_RADIUS + 1, 2)
+    look = style.DOOR_STYLES[model.door_state(door)]
+    return DoorLook(look.fill, look.edge, style.DOOR_RADIUS * look.scale, look.outline)
+
+
+@dataclass(frozen=True)
+class RoomLook:
+    title: str
+    hidden: bool  # a dark room the player has not lit: drawn blank, with no title
+    colour: str  # its dungeon's, for its border
+    pale: str  # for its background, round its picture
+    trimmed: bool  # its picture has its dead rooms painted over, for Trim Rooms
+
+
+def room_look(model: GraphModel, node: Node) -> RoomLook:
+    hidden = model.is_hidden_dark(node.tile)
+    colour = style.dungeon_colour(supertile(node.tile).dungeon)
+    trimmed = bool(model.settings.get("trim_rooms")) and bool(room_bounds.get(node.tile, {}).get("dead"))
+    return RoomLook("Dark room" if hidden else model.rooms.title(node), hidden, colour, style.lighten(colour, 0.7), trimmed)
+
+
+def player_at(model: GraphModel, drawn: Container[Node]) -> Vector | None:
+    """Where the player's marker is on the map. None where it is not drawn: no player, or the player's node is not
+    drawn or is drawn small."""
+    player = model.player
+    if player is None or player.node not in drawn or player.node not in model.pos or player.node in model.compact:
+        return None
+    x, y = model.pos[player.node]
+    return x + (player.x / SUPERTILE - 0.5) * THUMB, y + (player.y / SUPERTILE - 0.5) * THUMB
 
 
 def check_style(model: GraphModel, check: str) -> style.CheckStyle:

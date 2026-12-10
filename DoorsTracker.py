@@ -6,6 +6,7 @@ The window shows a Tracker, which has the maps and makes the decisions: see gui/
 import argparse
 import asyncio
 import contextlib
+import functools
 import signal
 import sys
 import traceback
@@ -32,7 +33,7 @@ from PySide6.QtWidgets import (
 
 from gui import files
 from gui.Doors import link_sprite, rooms
-from gui.Doors.options import AI_DISCLOSURE, CREDITS, OPTIONS
+from gui.Doors.options import AI_DISCLOSURE, CREDITS, OPTIONS, TRACKING_BUTTONS
 from gui.Doors.tracker import BLOCK_OPTIONS, DungeonMap, Storage, Tracker
 from gui.qt.graph_page import Assets, GraphPage, wait_cursor
 from gui.qt.pickers import BossPicker, EgPicker, EnemyPicker, IconPicker
@@ -104,12 +105,10 @@ class MainWindow(QMainWindow):
             settings,
             self._set_option,
             {
-                # The View panel's act on the tab shown
+                # The View panel's act on the tab shown. The Tracking panel's are the tracker's
                 "fit": self._fit,
                 "relayout": self._relayout,
-                "reconnect": self._reconnect,
-                "refresh_devices": self._refresh_devices,
-                "reveal_all": self._reveal_all,
+                **{name: functools.partial(self._press, name) for name in TRACKING_BUTTONS},
             },
         )
         self.tracking_box = self.panels.boxes["tracking"]
@@ -226,17 +225,11 @@ class MainWindow(QMainWindow):
     def _tracking_clicked(self, on: bool) -> None:
         self.tracker.set_tracking(on)
 
-    def _reconnect(self) -> None:
-        self.tracker.set_tracking(True)
-
     def _device_picked(self, place: int) -> None:
         self.tracker.pick_device(self.device_list.itemText(place))
 
-    def _refresh_devices(self) -> None:
-        self.tracker.devices_wanted = True
-
-    def _reveal_all(self) -> None:
-        self.run(self.tracker.reveal_all())
+    def _press(self, button: str) -> None:
+        self.run(self.tracker.press(button))
 
     # ------------------------------------------------------------------------ tabs
 

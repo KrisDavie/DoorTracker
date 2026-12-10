@@ -1,14 +1,16 @@
 """The map kept between launches, and which map is shown for a seed."""
 
 import asyncio
+import os
 
 import pytest
 import yaml
 from PySide6.QtTest import QTest
 
 from gui.Doors import tracker as tracker_module
+from gui.files import FileStorage
 from gui.Doors.logic import STARTING_ITEMS
-from gui.Doors.tracker import CANCEL, DISCONNECT, DRIFT_SAVE_DELAY, KEEP_MAP, LATEST, NEW_MAP, SAVE_DELAY, USE_SAVED, autosave_name
+from gui.Doors.tracker import CANCEL, DISCONNECT, DRIFT_SAVE_DELAY, KEEP_MAP, LATEST, NEW_MAP, SAVE_DELAY, USE_SAVED, autosave_name, is_autosave
 from support import MemoryStorage, grow, new_tracker, positions
 
 TAB = "Turtle_Rock"
@@ -191,17 +193,74 @@ def test_a_map_with_no_seed_only_replaces_a_seeds_saved_map_if_told_to(answer):
     # Another map with no seed, as after loading a file from an older version
     del storage[LATEST]
     tracker = launch(storage, [answer])
+    tracker.set_setting("tracking", True)
     add_rooms(tracker, 1)
     loose_map = links(tracker)
 
-    # False tells the auto-tracker to stop
+    # False tells the auto-tracker to stop, and it stays off at the next launch
     assert see_seed(tracker, SEED_A) is (answer != DISCONNECT)
+    assert tracker.settings["tracking"] is (answer != DISCONNECT)
     assert tracker.ui.asked == ["Saved map found"]
     assert tracker.seed_hash == (None if answer == DISCONNECT else SEED_A)
     assert links(tracker) == (saved_map if answer == USE_SAVED else loose_map)
     if answer == USE_SAVED:
         # The map with no seed was put away, not lost
         assert links_saved(storage, None) == 1
+
+
+def test_the_saved_map_is_not_opened_when_the_map_on_screen_cannot_be_put_away():
+    storage = MemoryStorage()
+    first = launch(storage)
+    see_seed(first, SEED_A)
+    add_rooms(first, 2)
+    first.save_now()
+    saved = storage[autosave_name(SEED_A)]
+
+    del storage[LATEST]
+    tracker = launch(storage, [USE_SAVED])
+    tracker.set_setting("tracking", True)
+    add_rooms(tracker, 1)
+    loose_map = links(tracker)
+
+    def refuse(name, text):
+        raise OSError("no space")
+
+    storage.write = refuse
+    assert see_seed(tracker, SEED_A) is False
+    assert "Saved map not opened" in tracker.ui.warnings
+    assert (links(tracker), tracker.seed_hash, tracker.settings["tracking"]) == (loose_map, None, False)
+    assert storage[autosave_name(SEED_A)] == saved
+
+
+def test_only_the_seeds_saved_most_recently_keep_their_maps():
+    storage = MemoryStorage()
+    storage[autosave_name("0000000000")] = "from before the autosaves were listed"
+    tracker = launch(storage)
+    tracker.set_setting("autosaves_kept", 2)
+    seed_c = "cccccccccc"
+    for seed in (SEED_A, SEED_B, SEED_A, seed_c):
+        see_seed(tracker, seed)
+        add_rooms(tracker, 1)
+        tracker.save_now()
+    assert sorted(name for name in storage if is_autosave(name)) == [autosave_name(SEED_A), autosave_name(seed_c)]
+    # A launch goes on from the list
+    tracker = launch(storage)
+    tracker.set_setting("autosaves_kept", 1)
+    tracker.save_now()
+    assert [name for name in storage if is_autosave(name)] == [autosave_name(seed_c)]
+
+
+def test_autosaves_from_before_they_were_listed_are_kept_by_how_lately_each_file_was_written(tmp_path):
+    for age, seed in enumerate(("1111111111", "3333333333", "2222222222")):
+        file = tmp_path / autosave_name(seed)
+        file.write_text("an older version's")
+        os.utime(file, (1_000_000 - age, 1_000_000 - age))
+    tracker = launch(FileStorage(tmp_path))
+    tracker.set_setting("autosaves_kept", 2)
+    see_seed(tracker, SEED_A)
+    add_rooms(tracker, 1)
+    tracker.save_now()
+    assert sorted(path.name for path in tmp_path.glob("autosave*.yaml")) == [autosave_name("1111111111"), autosave_name(SEED_A)]
 
 
 def test_new_clears_the_map_and_its_seed():
@@ -260,6 +319,7 @@ def test_new_while_connected_warns_first(answer):
 @pytest.mark.parametrize("answer", [DISCONNECT, CANCEL])
 def test_opening_a_map_for_another_seed_than_the_games_asks_first(answer):
     tracker = new_tracker(answers=[answer])
+    tracker.set_setting("tracking", True)
     tracker.connected = True
     see_seed(tracker, SEED_A)
     files = {seed: yaml.dump({**tracker.tracker_data(), "seed_hash": seed}) for seed in (SEED_A, SEED_B)}
@@ -267,6 +327,7 @@ def test_opening_a_map_for_another_seed_than_the_games_asks_first(answer):
     old_map = links(tracker)
 
     assert asyncio.run(tracker.open_text(files[SEED_B], "b.yaml")) is (answer == DISCONNECT)
+    assert tracker.settings["tracking"] is (answer != DISCONNECT)
     assert tracker.ui.asked == ["Different seed"]
     assert (tracker.seed_hash, links(tracker)) == ((SEED_B, []) if answer == DISCONNECT else (SEED_A, old_map))
     # A map for the game's own seed is opened with no question

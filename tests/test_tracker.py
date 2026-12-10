@@ -13,8 +13,8 @@ from gui.Doors.checks import DROPS
 from gui.Doors.graph_model import THUMB
 from gui.Doors.logic import BITS, COMPASSES, ITEMS_AT, MAPS, STARTING_ITEMS
 from gui.Doors.rooms import INTERIOR_DOORS, SUPERTILES
-from gui.Doors.tracker import DISCONNECT, NEW_MAP
-from support import VANILLA, a_rom, rom_reads
+from gui.Doors.tracker import DISCONNECT, NEW_MAP, OK
+from support import VANILLA, a_rom, new_tracker, rom_reads
 
 DUNGEON, TAB = "0c", "Palace_of_Darkness"
 DARK_ROOM = (10, 11)
@@ -582,6 +582,18 @@ def test_a_race_seed_gets_its_own_map_and_nothing_more_is_read_of_it(tracker, mo
     play(tracker, monkeypatch, [("one", race), ("two", race)], during_check_read=read)
     assert tracker.seed_hash == race["seed_hash"]
     assert tile not in tracker.maps[TAB].model.tiles
+
+
+def test_the_race_rom_warning_is_not_shown_again_while_it_is_up():
+    tracker = new_tracker(answers=[OK])
+
+    async def warn_twice():
+        tracker.race_rom_warning()
+        tracker.race_rom_warning()
+        await tracker._race_question
+
+    asyncio.run(warn_twice())
+    assert tracker.ui.asked == ["Warning - Race Rom Detected"]
 
 
 def test_a_rooms_pots_are_counted_down_as_they_are_emptied(window, monkeypatch):

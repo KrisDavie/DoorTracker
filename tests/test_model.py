@@ -3,11 +3,11 @@
 import copy
 
 from data.doors_data import dark_tiles, default_one_way_connections, dungeon_lobbies
-from gui.Doors import seed_map
+from gui.Doors import drawing, seed_map
 from gui.Doors.bosses import BOSS_ROOMS
 from gui.Doors.randomizer import doors_and_portals
-from gui.Doors.rooms import DOORS, INTERIOR_DOORS, SPLIT, SUPERTILES, supertile
-from support import VANILLA, a_rom, grow, joined_doors, new_model, next_link, open_doors, positions
+from gui.Doors.rooms import DOORS, INTERIOR_DOORS, SPLIT, SUPERTILES, Node, supertile
+from support import VANILLA, a_rom, grow, joined_doors, new_model, next_link, open_doors, point_in, positions
 
 
 def stairs_pair(model):
@@ -24,6 +24,24 @@ def stairs_pair(model):
 
     up = stair("Up")
     return up, stair("Dn", avoid=DOORS[up].tile)
+
+
+def test_nothing_is_drawn_on_a_part_that_stops_being_shown_when_the_player_turns_out_to_be_in_another():
+    model = new_model("Hyrule_Castle")
+    door = "Mire Neglected Room NE"
+    tile = DOORS[door].tile
+    # The part with Mire Warping Pool ES, an original trap door
+    guessed = Node(*tile, model.real_rooms.node("Mire Warping Pool ES").part)
+    assert guessed != model.real_rooms.node(door)
+    model.add_tile(tile, has_been_lit=True, player=point_in(model, tile, guessed.part))
+    # The guessed part has an icon: an original trap door's mark, which does not keep a part shown
+    assert guessed in model.pos and any(model.rooms.node(marked) == guessed for marked in model.special_doors)
+
+    model.arrive(door)
+    drawn = set(drawing.drawn_nodes(model))
+    assert guessed not in drawn
+    assert all(icon.node in drawn for icon in drawing.door_icons(model))
+    assert all({line.node_a, line.node_b} <= drawn for line in drawing.lines(model))
 
 
 def test_rooms_linked_through_facing_doorways_are_joined():

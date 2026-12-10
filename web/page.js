@@ -7,12 +7,11 @@ let dungeon; // the DungeonMap shown
 let contents; // what page.py's contents() gives
 let settings = {}; // a copy of the tracker's
 let scene = { rooms: [], icons: [], links: [] };
-let positions = { rooms: [], player: null, pushes: [] };
+let positions = { rooms: [], player: null, pushes: [], links: [] };
 const cameras = {}; // by dungeon: {x, y, zoom}, the point at the middle of the view. Changed by moveCamera
 let shown = null; // dungeon's name
 let sceneStale = false, positionsStale = false, heldStale = true, hoverStale = false, frameAsked = false;
 let optionsToSet = {}; // changed in the panels since the last frame
-let playerRoom = null; // title of the room the player was last drawn in
 let frameTimes = [], drawMs = 0;
 let mouse = null; // where the mouse is over the map, from the canvas's top left corner
 let hover = { text: "" }; // what it is over: see hitAt
@@ -31,19 +30,16 @@ globalThis.page = {
     if (name === shown) page.mapChanged();
   },
   roomsMoved() { positionsStale = true; redraw(); },
+  cameraMoved(name, x, y, zoom) {
+    cameras[name] = { x, y, zoom };
+    if (name === shown) redraw();
+  },
   heldChanged() { heldStale = true; page.mapChanged(); },
   ask(title, text, answers, isWarning) { return askQuestion(title, text, JSON.parse(answers), { isHtml: isWarning, isWarning }); },
   warn(title, text) { askQuestion(title, text, ["OK"]); },
   // The pickers and the menu return what was picked, or null
-  pickBoss() {
-    const bosses = contents.bosses.map((name) => ({ value: name, title: name, picture: `bosses/${name}.png` }));
-    return pickPicture("Boss", [{ groups: [inRows(bosses, 5)] }], 72);
-  },
-  pickEnemy() {
-    const kinds = contents.enemies.map((kind) => ({ value: kind, title: kind, picture: `enemies/${kind}.png` }));
-    const other = { value: contents.notAnEnemy, title: contents.notAnEnemy, text: contents.notAnEnemy };
-    return pickPicture("Enemy", [{ groups: [inRows([...kinds, other], 10)] }], 48);
-  },
+  pickBoss() { return pickPicture("Boss", [{ groups: [inRows(contents.bosses, 5)] }], 72); },
+  pickEnemy() { return pickPicture("Enemy", [{ groups: [inRows(contents.enemies, 10)] }], 48); },
   pickIcon(waysIn) { return pickPicture("Annotate door", [{ groups: [contents.icons, JSON.parse(waysIn)] }], 40); },
   async pickTile(name, unavailableTiles) {
     const unavailable = new Set(JSON.parse(unavailableTiles).map(String));
@@ -65,7 +61,7 @@ globalThis.page = {
       controls[name].show(settings[name]);
       controls[name].input.disabled = !enabled;
     }
-    optionShown();
+    optionShown(name);
   },
   showTracking(on, colour, status) {
     controls.tracking.show(on);
@@ -82,10 +78,13 @@ globalThis.page = {
   },
 };
 
-function optionShown() {
+// What a setting changes that the tracker does not say: a setting that changes the map comes with mapChanged or roomsMoved
+function optionShown(name) {
   $("fps").hidden = !settings.show_fps;
   showItemsOpen(settings.show_items);
-  positionsStale = sceneStale = heldStale = true; // which items there are goes by the seed's mode
+  if (name === "show_checks") sceneStale = true;
+  else if (name === "show_repulsion") positionsStale = true;
+  else if (name === "mode") heldStale = true; // which items there are
   redraw();
 }
 
@@ -135,7 +134,7 @@ function refresh() {
   if (positionsStale) {
     positions = JSON.parse(ui.positions());
     positionsStale = false;
-    for (const link of scene.links) Object.assign(link, linkPath(link));
+    for (const [number, link] of scene.links.entries()) Object.assign(link, linkPath(positions.links[number]));
   }
 }
 
@@ -156,7 +155,6 @@ function frame() {
     showHeld(JSON.parse(ui.held()));
   }
   if (!cameras[shown]) fit();
-  followPlayer();
   if (hoverStale && !press) updateHover();
   const began = performance.now();
   draw();
@@ -177,45 +175,17 @@ function moveCamera(x, y, zoom) {
 }
 
 function fit() {
-  const [left, top, right, bottom] = JSON.parse(ui.bounds());
-  const zoom = Math.min(canvas.clientWidth / (right - left + 120), canvas.clientHeight / (bottom - top + 120), 3);
-  moveCamera((left + right) / 2, (top + bottom) / 2, Math.max(zoom, 0.1));
+  moveCamera(...JSON.parse(ui.fit(canvas.clientWidth, canvas.clientHeight)));
 }
 
-// Centres the room the player has just gone into, if it is not all in view
-function followPlayer() {
-  const number = positions.player?.[2], room = number === undefined ? null : `${shown} ${scene.rooms[number].title}`;
-  if (room === playerRoom) return;
-  playerRoom = room;
-  if (!settings.follow_player || room === null) return;
-  const camera = cameras[shown], [x, y] = positions.rooms[number], margin = scene.thumb / 2 + 20;
-  if (Math.abs(x - camera.x) > canvas.clientWidth / 2 / camera.zoom - margin || Math.abs(y - camera.y) > canvas.clientHeight / 2 / camera.zoom - margin) {
-    moveCamera(x, y, camera.zoom);
-  }
-}
-
-function linkPath(link) {
-  const [ax, ay] = positions.rooms[link.a].map((value, i) => value + link.from[i]);
-  const [bx, by] = positions.rooms[link.b].map((value, i) => value + link.to[i]);
-  const distance = Math.hypot(bx - ax, by - ay);
-  const reach = Math.max(Math.min(60, distance / 2.2), link.a === link.b ? 30 : 0);
-  const out = (x, y, facing) => facing && [x + facing[0] * reach, y + facing[1] * reach];
-  let first = out(ax, ay, link.facingA), second = out(bx, by, link.facingB);
-  if (first && second && link.bowed && distance > 1) {
-    let px = -(by - ay) / distance, py = (bx - ax) / distance;
-    if (py < 0 || (py === 0 && px < 0)) { px = -px; py = -py; }
-    const bow = distance * 0.3;
-    first = [first[0] + px * bow, first[1] + py * bow];
-    second = [second[0] + px * bow, second[1] + py * bow];
-  }
+// A link's curve, as drawing.py's Curve has it
+function linkPath({ start, controls, end, arrow }) {
   const path = new Path2D();
-  path.moveTo(ax, ay);
-  if (first && second) path.bezierCurveTo(...first, ...second, bx, by);
-  else if (first || second) path.quadraticCurveTo(...(first || second), bx, by);
-  else path.lineTo(bx, by);
-  // The arrow's tip, and the point its line comes from
-  const tip = link.arrow === "a" ? { x: ax, y: ay, from: first || second || [bx, by] } : { x: bx, y: by, from: second || first || [ax, ay] };
-  return { path, tip };
+  path.moveTo(...start);
+  if (controls.length === 2) path.bezierCurveTo(...controls[0], ...controls[1], ...end);
+  else if (controls.length === 1) path.quadraticCurveTo(...controls[0], ...end);
+  else path.lineTo(...end);
+  return { path, arrow };
 }
 
 // The text, or as much of it as fits. In the context's font
@@ -324,7 +294,7 @@ function drawRooms(readable) {
   const half = scene.thumb / 2, scale = 512 / scene.thumb;
   scene.rooms.forEach((room, number) => {
     const [cx, cy] = positions.rooms[number];
-    const image = room.compact || room.hidden ? null : picture(`rooms/${room.picture}.webp`);
+    const image = room.compact || room.hidden ? null : picture(room.picture);
     const outline = new Path2D();
     for (const [left, top, right, bottom] of room.pieces) {
       const wide = right - left, tall = bottom - top;
@@ -364,17 +334,17 @@ function drawLinks() {
   const isStrong = (link) => focusedRoom !== null && !link.interior && (link.a === focusedRoom || link.b === focusedRoom);
   // The strong ones last, over the others
   for (const link of [...scene.links.filter((link) => !isStrong(link)), ...scene.links.filter(isStrong)]) {
-    const { path, tip } = link, strong = isStrong(link);
+    const { path, arrow } = link, strong = isStrong(link);
     const colour = focusedRoom === null || link.interior || strong ? link.colour : scene.fadedLink;
     context.lineWidth = link.interior ? 1.5 : strong ? 4 : 3;
     context.strokeStyle = colour;
     context.setLineDash(link.dashed ? [7, 5] : []);
     context.stroke(path);
-    if (link.arrow) {
-      const angle = Math.atan2(tip.y - tip.from[1], tip.x - tip.from[0]);
+    if (arrow) {
+      const [[x, y], [fromX, fromY]] = arrow, angle = Math.atan2(y - fromY, x - fromX);
       context.beginPath();
-      context.moveTo(tip.x, tip.y);
-      for (const side of [-0.4, 0.4]) context.lineTo(tip.x - 16 * Math.cos(angle + side), tip.y - 16 * Math.sin(angle + side));
+      context.moveTo(x, y);
+      for (const side of [-0.4, 0.4]) context.lineTo(x - 16 * Math.cos(angle + side), y - 16 * Math.sin(angle + side));
       context.fillStyle = colour;
       context.fill();
     }
@@ -621,11 +591,14 @@ canvas.onpointerdown = (event) => {
   if (event.button === 0 && event.ctrlKey) return ui.ctrl_click(found(hover));
   canvas.setPointerCapture(event.pointerId);
   ui.press(found(hover));
-  press = { button: event.button, at: [event.clientX, event.clientY], moved: false };
+  press = { pointer: event.pointerId, button: event.button, at: [event.clientX, event.clientY], moved: false };
 };
+// Only the pointer that began a press is followed: a second finger does nothing. A mouse's buttons are all one pointer
+const pressedBy = (event) => press?.pointer === event.pointerId;
 canvas.onpointermove = (event) => {
   if (!ready()) return;
   if (!press) return mouseMoved([event.offsetX, event.offsetY]);
+  if (!pressedBy(event)) return;
   mouse = [event.offsetX, event.offsetY];
   const dx = event.clientX - press.at[0], dy = event.clientY - press.at[1], camera = cameras[shown];
   if (press.button !== 0 || (!press.moved && Math.hypot(dx, dy) < 4)) return;
@@ -635,7 +608,7 @@ canvas.onpointermove = (event) => {
 };
 // With two buttons down, the browser gives a pointerup only for the last let go. Whichever it is ends the press
 canvas.onpointerup = async (event) => {
-  if (!press) return;
+  if (!pressedBy(event)) return;
   const clicked = !press.moved && event.button === press.button ? event.button : null;
   press = null;
   menuAt = [event.clientX, event.clientY];
@@ -643,8 +616,8 @@ canvas.onpointerup = async (event) => {
   if (picked === "Fit to window") fit();
   else if (picked === "Re-layout") relayout();
 };
-canvas.onpointercancel = async () => {
-  if (!press) return;
+canvas.onpointercancel = async (event) => {
+  if (!pressedBy(event)) return;
   press = null;
   await ui.release(null, 0, 0);
 };
@@ -654,7 +627,8 @@ canvas.onwheel = (event) => {
   if (!ready()) return;
   // The point under the mouse stays there
   const camera = cameras[shown], [x, y] = worldPoint([event.offsetX, event.offsetY]);
-  const zoom = Math.min(Math.max(camera.zoom * Math.exp(-event.deltaY / 600), 0.1), 8), scale = camera.zoom / zoom;
+  const [least, most] = contents.zoom;
+  const zoom = Math.min(Math.max(camera.zoom * Math.exp(-event.deltaY / 600), least), most), scale = camera.zoom / zoom;
   moveCamera(x + (camera.x - x) * scale, y + (camera.y - y) * scale, zoom);
 };
 canvas.ondblclick = async (event) => {
@@ -719,11 +693,10 @@ const actions = {
   fit,
   relayout,
   tracking: (on) => tracker.set_tracking(on),
-  reconnect: () => tracker.set_tracking(true),
   device: (uri) => tracker.pick_device(uri),
-  refresh_devices: () => { tracker.devices_wanted = true; },
-  reveal_all: () => tracker.reveal_all(),
 };
+// The Tracking panel's buttons are the tracker's
+const trackingButtons = () => Object.fromEntries(contents.trackingButtons.map((name) => [name, () => tracker.press(name)]));
 
 function unpack(python, zip) {
   python.FS.writeFile("/tmp/python.zip", new Uint8Array(zip));
@@ -732,7 +705,8 @@ function unpack(python, zip) {
 
 // Python's memory once it has imported preload.py. Making it is most of the time it takes to start, so the browser keeps
 // it for the next visit, with what it was made from: a hash of python.zip, Pyodide's address, which has its version in it,
-// and the browser's version. When any of them has changed it is made again.
+// and the browser's version. When any of them has changed it is made again. null where the browser keeps nothing: making
+// it every visit would take longer than starting without it.
 async function pythonMemory(zip) {
   let cache, madeFrom;
   try {
@@ -746,14 +720,14 @@ async function pythonMemory(zip) {
       if (memory.length === Number(kept.headers.get("Size"))) return memory;
     }
   } catch (error) {
-    cache = null; // the browser does not let the page keep anything
     console.warn(error);
+    return null;
   }
   const python = await loadPyodide({ _makeSnapshot: true });
   unpack(python, zip);
   python.runPython("import preload");
   const memory = python.makeMemorySnapshot();
-  cache?.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom, Size: memory.length } })).catch(console.warn);
+  cache.put("python-memory", new Response(memory, { headers: { "Made-From": madeFrom, Size: memory.length } })).catch(console.warn);
   return memory;
 }
 
@@ -770,29 +744,55 @@ async function loadMemory(memory) {
 
 // page.py, imported
 async function importPage() {
-  const zip = await (await fetch("python.zip")).arrayBuffer();
+  const zip = await (await fetch(`python.zip?${build}`)).arrayBuffer();
   try {
-    // Also when the memory has just been made: the Python it was made in has no use of the page
-    const python = await loadMemory(await pythonMemory(zip));
-    unpack(python, zip); // the files are not part of the memory
-    return python.pyimport("page");
+    const memory = await pythonMemory(zip);
+    if (memory) {
+      // Also when the memory has just been made: the Python it was made in has no use of the page
+      const python = await loadMemory(memory);
+      unpack(python, zip); // the files are not part of the memory
+      return python.pyimport("page");
+    }
   } catch (error) {
     console.warn("Starting without the saved memory:", error);
     await globalThis.caches?.delete("DoorTracker").catch(console.warn);
-    const python = await loadPyodide();
-    unpack(python, zip);
-    python.pyimport("preload");
-    return python.pyimport("page");
+  }
+  const python = await loadPyodide();
+  unpack(python, zip);
+  python.pyimport("preload");
+  return python.pyimport("page");
+}
+
+// The build this page is: see build.py. None in an index.html from before builds had one, which is then out of date
+const build = document.querySelector("meta[name=build]")?.content ?? "";
+
+// Whether this page is an older build than the latest. The browser can keep index.html for 10 minutes after a deploy, and
+// what it loads that the browser did not keep is the new build's. Loaded again, the page is the latest build. Once only:
+// a page that is still old after that is left to start
+async function outOfDate() {
+  try {
+    const latest = (await (await fetch("build.txt", { cache: "no-store" })).text()).trim();
+    if (latest === build || sessionStorage.getItem("reloaded for") === latest) return false;
+    sessionStorage.setItem("reloaded for", latest);
+    return true;
+  } catch (error) {
+    console.warn(error);
+    return false;
   }
 }
 
 async function start() {
   const began = performance.now();
-  ui = (await importPage()).Page();
+  const imported = importPage();
+  if (await outOfDate()) {
+    imported.catch(() => {}); // given up on
+    return location.reload();
+  }
+  ui = (await imported).Page();
   tracker = ui.tracker;
   contents = JSON.parse(ui.contents());
   settings = contents.settings;
-  buildPanels(contents.panels, settings, setOption, actions);
+  buildPanels(contents.panels, settings, setOption, { ...actions, ...trackingButtons() });
   buildItems(contents.items, {
     clickSlot: (number, step) => ui.click_slot(number, step),
     clickHearts: (step) => tracker.click_hearts(step),

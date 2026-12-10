@@ -232,7 +232,7 @@ def test_whether_tracking_is_on_is_kept_as_the_user_set_it(window, runs):
     # Started by something else, as by Force Auto-Tracking
     tracker.start_tracking(forced=True)
     assert kept() is False
-    window._reconnect()
+    window.panels.buttons["reconnect"].click()
     assert kept() is True
 
 
@@ -250,7 +250,7 @@ def test_the_device_list_shows_the_one_in_use_and_picking_another_tracks_that_on
     assert runs == [None, "fake://snes"]
     # The pick is kept for the next launch, and is the one a reconnect asks for
     assert new_tracker(tracker.storage).settings["device"] == "fake://snes"
-    window._reconnect()
+    window.panels.buttons["reconnect"].click()
     assert runs == [None, "fake://snes", "fake://snes"]
     # The refresh button has the tracker list them again
     refresh.click()

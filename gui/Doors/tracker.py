@@ -16,7 +16,7 @@ import sni_tracker
 from data.doors_data import dungeon_lobbies, eg_tile_multiuse, mandatory_tiles
 from data.doors_sprite_data import all_dungeon_lobbies
 from data.worlds_data import dungeon_worlds
-from gui.Doors import drawing, seed_settings, spoiler
+from gui.Doors import drawing, seed_settings, spoiler, view
 from gui.Doors.checks import DROPS, Drop, checks
 from gui.Doors.graph_model import THUMB, GraphModel, Link, TileState
 from gui.Doors.items import Slot, clicked
@@ -50,6 +50,7 @@ from gui.Doors.options import (
 )
 from gui.Doors.rooms import DOORS, INTERIOR_DOORS, WHOLE, Node, Tile, door_vector
 from gui.Doors.seed_map import SeedMap
+from gui.Doors.view import Camera
 
 # The map is autosaved this long after its last change, in seconds
 SAVE_DELAY = 1.0
@@ -57,6 +58,7 @@ SAVE_DELAY = 1.0
 DRIFT_SAVE_DELAY = 10.0
 SETTINGS = "settings.yaml"
 LATEST = "latest.txt"  # holds the name of the autosave written last
+AUTOSAVES = "autosaves.txt"  # the autosaves' names, the most recently written first: see _keep_autosaves
 # Answers to the questions asked
 NEW_MAP, KEEP_MAP, USE_SAVED, DISCONNECT, CANCEL = "Start a new map", "Keep this map", "Use the saved map", "Disconnect", "Cancel"
 FORCE, OK, YES, NO = "Force Auto-Tracking", "OK", "Yes", "No"
@@ -72,7 +74,6 @@ FORCE_OPTIONS = {"spacing", "dead_end_pull", "repulsion"}
 # The other settings the models go by
 MAP_OPTIONS = {"show_all_doors", "hide_single_route_tiles", *seed_settings.DEFAULTS}
 
-Camera = tuple[float, float, float]  # the point of the map at the middle of the view, and the zoom
 
 
 class UI(Protocol):
@@ -136,12 +137,20 @@ class Storage(Protocol):
 
     def write(self, name: str, text: str) -> None: ...
 
+    def names(self) -> list[str]: ...  # of every file, the most recently written first if the storage knows
+
+    def remove(self, name: str) -> None: ...  # raises OSError on failure
+
     def location(self, name: str) -> str: ...  # what to call the file in a message
 
 
 def autosave_name(seed_hash: str | None) -> str:
     """Each seed's map has its own file. A map not yet seen in a game has no seed."""
     return f"autosave-{seed_hash}.yaml" if seed_hash else "autosave.yaml"
+
+
+def is_autosave(name: str) -> bool:
+    return name == autosave_name(None) or (name.startswith("autosave-") and name.endswith(".yaml"))
 
 
 class DungeonMap:
@@ -154,6 +163,7 @@ class DungeonMap:
         for option, attribute in MODEL_OPTIONS.items():
             setattr(self.model, attribute, tracker.settings[option])
         self.camera: Camera | None = None  # None until the UI has fitted the map in view
+        self._followed: Node | None = None  # the node the player was last seen in, for follow_player
         self.selected_door: str | None = None  # first door of a link being made
         self._forces_stale = False  # a setting of the forces changed while another map was on screen
 
@@ -226,6 +236,21 @@ class DungeonMap:
         """The UI moved its view of the map."""
         self.camera = (x, y, zoom)
         self.tracker.save_later()
+
+    def follow_player(self, width: float, height: float) -> Camera | None:
+        """For the UI's player_moved: where to move a view of this size, if the player has gone into another node that
+        is not all in view and Follow player is on. Moves the camera there."""
+        model = self.model
+        node = model.player.node if model.player is not None else None
+        if node == self._followed:
+            return None
+        self._followed = node
+        if node is None or node not in model.pos or self.camera is None or not self.tracker.settings["follow_player"]:
+            return None
+        camera = view.follow(model, node, self.camera, width, height)
+        if camera is not None:
+            self.move_camera(*camera)
+        return camera
 
     def relayout(self) -> None:
         if self.model.relayout():
@@ -443,6 +468,7 @@ class Tracker:
         self._autosave_started = False  # see start_autosave
         self._unsaved = False  # the map changed, and is saved at the next autosave_due
         self._latest: str | None = None  # the autosave the next launch loads, as LATEST says
+        self._autosaves: list[str] | None = None  # as AUTOSAVES has them, once read
         self._adopt_seed = False  # the next seed read takes this map without a question: see new_map
         # Held while deciding which map to show. An answer is waited for, and the game's readings and the menu must
         # not start a second decision meanwhile
@@ -659,6 +685,7 @@ class Tracker:
             if name != self._latest:
                 self.storage.write(LATEST, name)
                 self._latest = name
+            self._keep_autosaves(name)
         except OSError as error:
             self._stop_autosave(
                 "Autosave failed",
@@ -666,6 +693,32 @@ class Tracker:
             )
             return False
         return True
+
+    def _keep_autosaves(self, saved: str) -> None:
+        """An autosave was just written. Removes the oldest autosaves past the number the Seeds kept setting says."""
+        listed = self._autosaves  # as AUTOSAVES has them
+        if listed is None:
+            listed = []
+            if self.storage.exists(AUTOSAVES):
+                try:
+                    listed = self.storage.read(AUTOSAVES).split()
+                except ValueError:
+                    traceback.print_exc()  # written again below
+            # Those written before the list was kept count as the oldest, in the storage's order
+            autosaves = listed + [name for name in self.storage.names() if is_autosave(name) and name not in listed]
+        else:
+            autosaves = listed
+        autosaves = [saved, *(name for name in autosaves if name != saved)]
+        kept = autosaves[: int(self.settings["autosaves_kept"])]
+        for name in autosaves[len(kept) :]:
+            try:
+                self.storage.remove(name)
+            except OSError:
+                traceback.print_exc()
+                kept.append(name)  # tried again at the next save
+        if kept != listed:
+            self.storage.write(AUTOSAVES, "\n".join(kept))
+        self._autosaves = kept
 
     def _load_autosave(self, name: str) -> bool:
         """Show the map an autosave holds. False if it could not be read: the file is then left alone."""
@@ -715,9 +768,15 @@ class Tracker:
                         DISCONNECT,
                     )
                     if answer == DISCONNECT:
-                        return False
-                    if answer == USE_SAVED:
-                        self._swap_to(saved)
+                        return self._disconnect()
+                    if answer == USE_SAVED and not self._swap_to(saved):
+                        # Kept on screen, it would be saved over the saved map
+                        self.ui.warn(
+                            "Saved map not opened",
+                            "The map on screen could not be put away in its autosave, so it has been left on screen and "
+                            "auto-tracking has been turned off. Both maps are as they were.",
+                        )
+                        return self._disconnect()
             elif not self._swap_to(saved):
                 answer = await self.ui.ask(
                     "Different seed",
@@ -728,7 +787,7 @@ class Tracker:
                     DISCONNECT,
                 )
                 if answer == DISCONNECT:
-                    return False
+                    return self._disconnect()
                 if answer == NEW_MAP:
                     self._clear_map()
                 else:
@@ -736,6 +795,11 @@ class Tracker:
             self.seed_hash = seed_hash
             self.save_later()
             return True
+
+    def _disconnect(self) -> bool:
+        """For seed_seen: auto-tracking is to stop, and stay off at the next launch. Returns False, as seed_seen does."""
+        self.set_setting("tracking", False)
+        return False
 
     def _swap_to(self, saved: str) -> bool:
         """Put the map on screen away in its autosave and show the saved one, or an empty map if there is none.
@@ -830,7 +894,7 @@ class Tracker:
                 )
                 if answer != DISCONNECT:
                     return False
-                self.stop_tracking()
+                self.set_tracking(False)
             self._save_changes()
             try:
                 self.load_data(data)
@@ -970,6 +1034,17 @@ class Tracker:
             self.status = "Auto-tracking stopped (is SNI running?)"
         self.ui.tracking_changed()
 
+    async def press(self, button: str) -> None:
+        """A button of the Tracking panel was pressed. The View panel's act on the map shown, and are the UI's."""
+        if button == "reconnect":
+            self.set_tracking(True)
+        elif button == "refresh_devices":
+            self.devices_wanted = True
+        elif button == "reveal_all":
+            await self.reveal_all()
+        else:
+            raise ValueError(f"no button {button!r}")
+
     async def reveal_all(self) -> None:
         """The cheat: every map gets its dungeon from the seed's own map; see seed_map_wanted."""
         if not self.connected:
@@ -1010,7 +1085,8 @@ class Tracker:
 
     def race_rom_warning(self) -> None:
         # In a task of its own: forcing starts auto-tracking again, and this is called by the run that is ending
-        self._race_question = self.ui.start_task(self._offer_to_force())
+        if self._race_question is None or self._race_question.done():
+            self._race_question = self.ui.start_task(self._offer_to_force())
 
     async def _offer_to_force(self) -> None:
         answer = await self.ui.ask(

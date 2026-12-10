@@ -31,5 +31,12 @@ class FileStorage:
     def write(self, name: str, text: str) -> None:
         write_text(self.folder / name, text)
 
+    def names(self) -> list[str]:
+        files = [path for path in self.folder.iterdir() if path.is_file()]
+        return [path.name for path in sorted(files, key=lambda path: path.stat().st_mtime, reverse=True)]
+
+    def remove(self, name: str) -> None:
+        (self.folder / name).unlink(missing_ok=True)
+
     def location(self, name: str) -> str:
         return str(self.folder / name)
