@@ -75,17 +75,17 @@ class PlaybackOver(grpc.aio.AioRpcError):
 
 
 def play(tracker, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, drop_checks=(), outside_first=True, before_reading=None):
-    """Feed the readings to the real loop. Returns the map's state as it was before each labelled reading, and at the end.
+    """Run the real tracking loop on the readings. Returns the map's state before each labelled reading, and at the end.
 
-    outside_first: before the steps, the tracker reads the player outside a dungeon, so that the first room it reads
-        counts as walked into. Without it the session starts with the player inside.
-    collected: (table, room, mask) flags the game has set, for the tracker's reads of what has been collected.
-    drop_checks: (table, room, mask) for the pots and enemies the ROM says the seed made checks of.
-    equipment: {address in save data: byte} for the items held.
-    rom: what the ROM holds of the seed's map, as support.a_rom gives it.
-    sprite: what the ROM holds of the player's sprite, by name in link_sprite.READS. All zeros for what is not given.
-    during_check_read: called while the tracker waits for its read of what has been collected.
-    before_reading: called while the tracker waits for each reading of where the player is.
+    outside_first: add a first reading with the player outside the dungeon, so that the first room counts as entered.
+        Without it the session starts with the player already inside.
+    collected: (table, room, mask) flags set in the game's tables of collected checks.
+    drop_checks: (table, room, mask) flags set in the ROM's tables of the pots and enemies that are checks.
+    equipment: {save data address: byte} for the items held.
+    rom: the ROM's data for the seed's layout, from support.a_rom.
+    sprite: the ROM's player sprite data, keyed as in link_sprite.READS. Missing keys read as zeros.
+    during_check_read: called while the tracker awaits its read of the collected checks.
+    before_reading: called while the tracker awaits each reading of the player's position.
     """
     model = tracker.maps[TAB].model
     seen = {}
@@ -201,7 +201,7 @@ def test_walking_through_a_door_and_into_a_dark_room(window, app, monkeypatch):
     # Dark with no lamp: on the map but hidden, and the player is not drawn
     assert seen["lamp lit"] == {**seen["lamp lit"], "player": None, "dark room lit": False, "dark room hidden": True}
     assert seen["end"] == {**seen["end"], "player": DARK_ROOM, "dark room lit": True, "dark room hidden": False}
-    # The window went to the dungeon's tab, and has drawn what was walked
+    # The window switched to the dungeon's tab and drew the tracked rooms
     page = window.pages[TAB]
     assert window.current_page() is page and page._player.isVisible()
     assert set(page._rooms) == set(page.model.nodes()) and len(page._links) == len(page.model.edges())
@@ -575,7 +575,7 @@ def test_a_race_seed_gets_its_own_map_and_nothing_more_is_read_of_it(tracker, mo
 
     monkeypatch.setattr(tracker, "race_rom_warning", lambda: None)
     monkeypatch.setattr(sni_tracker, "read_rom", read_rom)
-    tracker.cheat_wanted = True  # asked for before the race seed was loaded
+    tracker.cheat_wanted = True  # set before the race ROM was detected
     tile, door = door_facing("No")
     race = {**reading(tile, door["x"], door["y"]), "race": "01"}
 

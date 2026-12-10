@@ -1,6 +1,7 @@
-"""The Python side of the web page: the tracker's UI and storage, and the maps as JSON for page.js to draw.
+"""The Python side of the web page: implements the tracker's UI and Storage, and serialises the maps to JSON for page.js.
 
-page.js calls the Tracker and its DungeonMaps itself. What is here is for what it cannot pass or be given as it is.
+page.js calls the Tracker and its DungeonMaps directly where it can. The methods here are for calls whose arguments or
+results need converting.
 """
 
 import argparse
@@ -11,10 +12,10 @@ import json
 from collections.abc import Coroutine, Iterable
 
 import js
-from js import page as js_page  # the functions page.js has for this
+from js import page as js_page  # the functions page.js exposes to Python
 from pyodide.ffi import JsException
 
-# page.js has imported preload.py, which the tracker cannot be imported without
+# page.js imports preload.py before this module. preload.py installs grpc_web, which gui.Doors.tracker needs
 from data.doors_sprite_data import REACHABLE
 from gui.Doors import drawing, hover, items, mouse, style, view
 from gui.Doors.bosses import BOSSES
@@ -24,17 +25,25 @@ from gui.Doors.kill_rooms import NA, PICKS
 from gui.Doors.mouse import Hit
 from gui.Doors.logic import BIG_KEYS, hearts_held
 from gui.Doors.options import AI_DISCLOSURE, CREDITS, PANELS, TRACKING_BUTTONS
-from gui.Doors.rooms import DUNGEON_BACKGROUNDS, WHOLE, EdgeKind, Node, Tile, entrance_only
+from gui.Doors.rooms import DUNGEON_BACKGROUNDS, SUPERTILE, WHOLE, EdgeKind, Node, Tile, entrance_only
 from gui.Doors.tracker import BLOCK_OPTIONS, DungeonMap, Tracker
 from pictures import boss_path, enemy_path, icon_path, item_path, room_path
 
 SNI_PORT = 8190  # SNI's gRPC-web port
-LEFT_BUTTON, MIDDLE_BUTTON, RIGHT_BUTTON = 0, 1, 2  # as a browser numbers them
-COUNT_PICTURES = {"enemy": icon_path("Skull"), "pot": icon_path("Pot")}
+LEFT_BUTTON, MIDDLE_BUTTON, RIGHT_BUTTON = 0, 1, 2  # MouseEvent.button values
+PICTURE_PATHS = {"icon": icon_path, "item": item_path, "boss": boss_path, "enemy": enemy_path}  # by Picture.kind
+
+
+def picture_path(picture: drawing.Picture | None) -> str | None:
+    """The path page.js loads a picture from. "" for no picture. None for REACHABLE, which has no picture file:
+    page.js draws "?" instead."""
+    if picture is None:
+        return ""
+    return None if picture.name == REACHABLE else PICTURE_PATHS[picture.kind](picture.name)
 
 
 class BrowserStorage:
-    """The autosaves and the settings, in the browser's local storage, or only in memory where the browser blocks it."""
+    """Storage in the browser's localStorage, or in memory if the browser blocks localStorage."""
 
     def __init__(self):
         try:
@@ -44,7 +53,7 @@ class BrowserStorage:
         except JsException:
             self._storage = None
             self.blocked = True
-        self._kept: dict[str, str] = {}  # when blocked
+        self._kept: dict[str, str] = {}  # used when localStorage is blocked
 
     def exists(self, name: str) -> bool:
         return bool(self._get(name))
@@ -78,7 +87,7 @@ class BrowserStorage:
     def _get(self, name: str) -> str | None:
         if self._storage is None:
             return self._kept.get(name)
-        # JavaScript's null is not None in Python, but it is false
+        # getItem returns JavaScript null for a missing key, which is falsy in Python but is not None
         return self._storage.getItem(name) or None
 
     def location(self, name: str) -> str:
@@ -86,8 +95,8 @@ class BrowserStorage:
 
 
 def icon_choice(name: str, row: int, column: int, taken: bool = False) -> dict:
-    """An icon to put on a door, as menus.js's pickPicture takes it."""
-    # Reachable is a question mark, which there is no picture of
+    """A door icon choice, in the format menus.js's pickPicture takes."""
+    # REACHABLE has no picture file
     look = {"text": "?"} if name == REACHABLE else {"picture": icon_path(name)}
     return {"value": name, "title": name.replace("_", " "), "row": row, "column": column, "taken": taken, **look}
 
@@ -100,18 +109,18 @@ def tile_choices(places: Iterable[tuple[Tile, tuple[int, int]]]) -> list[dict]:
 
 
 class Page:
-    """Shows a Tracker: this is its UI."""
+    """The web page. Implements gui/Doors/tracker.py's UI."""
 
     def __init__(self):
-        self.nodes: list[Node] = []  # the shown map's, in the order page.js has them
-        self.lines: list[drawing.Line] = []  # the shown map's, in the order page.js has them
+        self.nodes: list[Node] = []  # the shown map's nodes, in the order of scene()'s rooms
+        self.lines: list[drawing.Line] = []  # the shown map's lines, in the order of scene()'s links
         self.edges: list[Edge] = []
         self._save: asyncio.TimerHandle | None = None
         self._press: mouse.Press | None = None
         storage = BrowserStorage()
         if storage.blocked:
             self.warn("Storage blocked", "This browser does not let the page keep anything, so maps and settings are lost when it is closed.")
-        # A browser can ask the user before it lets a site reach SNI, so not on a first visit
+        # Tracking is off by default: connecting to SNI can make the browser show a permission prompt
         self.tracker = Tracker(self, storage, argparse.Namespace(port=SNI_PORT, debug=False), track_by_default=False)
 
     @property
@@ -131,7 +140,7 @@ class Page:
     def warn(self, title: str, text: str) -> None:
         js_page.warn(title, text)
 
-    # These are given JavaScript's null when nothing is picked, which is not None, so "or None"
+    # The JavaScript pickers return null for no pick, which is falsy in Python but is not None. Hence "or None"
 
     async def pick_icon(self, dungeon: DungeonMap) -> str | None:
         return await js_page.pickIcon(self._ways_in(dungeon)) or None
@@ -176,7 +185,7 @@ class Page:
             js_page.roomsMoved()
 
     def player_moved(self, dungeon: str) -> None:
-        self.rooms_moved(dungeon)  # the player is in positions too
+        self.rooms_moved(dungeon)  # positions() includes the player
         canvas = js.document.getElementById("map")
         camera = self.tracker.maps[dungeon].follow_player(canvas.clientWidth, canvas.clientHeight)
         if camera is not None:
@@ -209,7 +218,7 @@ class Page:
     # ------------------------------------------------------------ starting
 
     def contents(self) -> str:
-        """What the page builds its tabs, panels, pickers and Help menu from."""
+        """The static data that page.js builds its tabs, panels, pickers and Help menu from, as JSON."""
         panels = {
             name: [[[heading, [{"kind": type(row).__name__, **dataclasses.asdict(row)} for row in rows]] for heading, rows in column] for column in columns]
             for name, columns in PANELS.items()
@@ -223,7 +232,7 @@ class Page:
                 "trackingButtons": TRACKING_BUTTONS,
                 "zoom": [view.MIN_ZOOM, view.MAX_ZOOM],
                 "items": {"places": [place for _slot, place in items.PLACES], "heartsPlace": items.HEARTS_PLACE, "dungeons": items.SHORT_NAMES},
-                # What the boss and enemy pickers have, as menus.js's pickPicture takes it
+                # Boss and enemy choices, in the format menus.js's pickPicture takes
                 "bosses": [{"value": name, "title": name, "picture": boss_path(name)} for name in BOSSES],
                 "enemies": [
                     *({"value": kind, "title": kind, "picture": enemy_path(kind)} for kind in PICKS),
@@ -239,7 +248,7 @@ class Page:
         )
 
     def start(self) -> None:
-        """The page has its panels and its first map."""
+        """Called by page.js after it has built the page and shown the first map."""
         self.autosave_changed()
         self.devices_changed()
         self.tracking_changed()
@@ -250,7 +259,7 @@ class Page:
     # ------------------------------------------------------------ the items panel
 
     def held(self) -> str:
-        """What the items panel shows. slots: in the order of contents' places."""
+        """The items panel's state, as JSON. slots is in the order of contents()'s places."""
         progress, mode = self.tracker.progress, self.tracker.settings["mode"]
         slots = []
         for slot, _place in items.PLACES:
@@ -279,7 +288,7 @@ class Page:
     # ------------------------------------------------------------ the shown map
 
     def scene(self) -> str:
-        """Everything drawn on the map, but for where the rooms are: see positions."""
+        """Everything drawn on the shown map except what positions() returns, as JSON."""
         model, first_door, head = self.model, self.map.selected_door, self.tracker.player_head
         self.nodes = drawing.drawn_nodes(model)
         numbers = {node: number for number, node in enumerate(self.nodes)}
@@ -292,7 +301,7 @@ class Page:
                 "x": icon.x,
                 "y": icon.y,
                 "below": icon.name_below,
-                # None for a question mark
+                # None: page.js draws "?"
                 "picture": None if icon.picture == REACHABLE else icon_path(icon.picture),
                 "lobby": icon.lobby,
                 "assumed": bool(icon.lobby) and model.assumed(icon.door),
@@ -302,7 +311,7 @@ class Page:
         ]
         self.lines = drawing.lines(model)
         self.edges = [line.edge for line in self.lines]
-        # Where each is drawn is in positions
+        # Their paths are in positions()
         links = [
             {
                 "a": numbers[line.node_a],
@@ -322,12 +331,13 @@ class Page:
                 "rooms": [self._room(node) for node in self.nodes],
                 "icons": icons,
                 "links": links,
-                "linking": linking,  # the first door of a link being made
+                "linking": linking,  # the first door of a link in progress
                 "playerHead": None if head is None else base64.b64encode(head).decode(),
                 "background": DUNGEON_BACKGROUNDS.get(self.map.name, style.BACKGROUND),
                 "fadedLink": style.EDGE_FADED,
                 "linkingColour": style.DOOR_SELECTED,
                 "thumb": THUMB,
+                "supertile": SUPERTILE,
                 "doorRadius": style.DOOR_RADIUS,
                 "checkSize": CHECK_SIZE,
                 "countSize": drawing.COUNT_SIZE,
@@ -362,28 +372,33 @@ class Page:
             "doors": doors,
             "plates": self._plates(node),
             "counts": [
-                {"count": len(count.drops), "picture": COUNT_PICTURES[count.kind], "x": count.x, "y": count.y, "text": hover.count_text(count)}
+                {
+                    "count": len(count.drops),
+                    "picture": picture_path(drawing.COUNT_PICTURES[count.kind]),
+                    "x": count.x,
+                    "y": count.y,
+                    "text": hover.count_text(count),
+                }
                 for count in self.map.counts(node)
             ],
         }
 
     def _check(self, check: CheckSpot) -> dict:
         look = drawing.check_style(self.model, check.name)
-        picture = icon_path("Pot") if check.kind == "pot" else item_path(drawing.KEY_PICTURES[check.kind]) if check.kind in drawing.KEY_PICTURES else None
         return {
             "name": check.name,
             "x": check.x,
             "y": check.y,
             "fill": look.fill,
             "edge": look.outline,
-            "picture": picture,
+            "picture": picture_path(drawing.check_picture(check.kind)),
             "pictureHeight": drawing.check_picture_height(check.kind),
             "pictureOpacity": drawing.COLLECTED_OPACITY if check.name in self.tracker.progress.collected else 1,
             "text": hover.check_text(self.model, check.name),
         }
 
     def _plates(self, node: Node) -> list[dict]:
-        """The room's boss and its kill room's enemies. picture: None for one not known, "" for none."""
+        """The plates on a node: its bosses and its kill room enemies."""
         model, plates = self.model, []
         for boss in model.boss_spots(node):
             fill, edge = drawing.boss_plate(model, boss)
@@ -396,7 +411,8 @@ class Page:
                     "size": drawing.BOSS_SIZE,
                     "fill": fill,
                     "edge": edge,
-                    "picture": boss_path(boss.boss) if boss.boss else None,
+                    "picture": picture_path(drawing.boss_picture(boss)),
+                    "unpicked": not boss.boss,
                 }
             )
         for enemy in model.enemy_spots(node):
@@ -410,14 +426,14 @@ class Page:
                     "size": ENEMY_SIZE,
                     "fill": fill,
                     "edge": edge,
-                    "picture": enemy_path(enemy.picture) if enemy.picture else None if enemy.kind is None else "",
+                    "picture": picture_path(drawing.enemy_picture(enemy)),
                 }
             )
         return plates
 
     def positions(self) -> str:
-        """Where each of scene's rooms is, the player as [x, y, the number of the room they are in], and what pushes
-        the blocks apart if that is shown."""
+        """As JSON: the position of each of scene()'s rooms, the link paths, the player as [x, y, room number], and the
+        repulsion shapes if show_repulsion is on."""
         model, player = self.model, None
         marker = drawing.player_at(model, self.nodes)
         if marker is not None:
@@ -428,21 +444,21 @@ class Page:
         return json.dumps({"rooms": [model.pos[node] for node in self.nodes], "player": player, "pushes": pushes, "links": links})
 
     def fit(self, width: float, height: float) -> str:
-        """The camera that has all of the shown map in a view of this size."""
+        """The camera that fits the shown map in a view of this size, as JSON."""
         return json.dumps(view.fit(self.model.bounds(), width, height))
 
     def _ways_in(self, dungeon: DungeonMap) -> str:
-        """The icons under the others that can be put on a door: the dungeon's entrances among them."""
+        """The icon picker's choices.ways_in row for a dungeon, as JSON."""
         taken = dungeon.entrances_taken()
         return json.dumps([icon_choice(name, 0, column, name in taken) for name, column in ways_in(dungeon.model.tab_world).items()])
 
     # ------------------------------------------------------------ the mouse, on the shown map
-    # What each click does is decided in gui/Doors/mouse.py. page.js passes what hitAt found under the mouse, as JSON:
-    # at most one of icon, door, link, boss, enemy and check, and the number of the room it is on, if any. Rooms and
-    # links are by their numbers in scene, which are only good until the map next changes
+    # gui/Doors/mouse.py decides what each click does. page.js passes the result of its hitAt as JSON: at most one of
+    # icon, door, link, boss, enemy and check, plus room if the mouse is over a room. room and link are indexes into
+    # scene()'s rooms and links, so they are only valid until the next scene() call
 
     def _hit(self, found_json: str) -> tuple[Hit, Node | None]:
-        """What was found, and the room under it."""
+        """Convert page.js's hit to a Hit and the room under the mouse."""
         found = json.loads(found_json)
         node = self.nodes[found["room"]] if "room" in found else None
         if "icon" in found:
@@ -460,17 +476,18 @@ class Page:
         return Hit(node=node), node
 
     def press(self, found: str) -> None:
-        """A button went down on what was found. What it does is done when it is let go, on the map it went down on."""
+        """A mouse button was pressed on found. release() handles the click, on the map shown at the time of the press."""
         hit, room_under = self._hit(found)
         self._press = mouse.Press(self.map, hit, room_under)
 
     def drag(self, dx: float, dy: float) -> bool:
-        """The left button was moved this far across the map. False if it is the view that should move."""
+        """The mouse moved by (dx, dy) in map units with the left button down. Returns False if page.js should pan
+        the view."""
         return self._press is not None and self._press.drag(dx, dy)
 
     async def release(self, clicked: int | None, x: float, y: float) -> str | None:
-        """clicked: the button, if this ends a click of it; None if the press was dragged, or ended by another
-        button. x, y: where on the map. Returns mouse.FIT or mouse.RELAYOUT, for page.js to do."""
+        """clicked: the button that was clicked, or None if the press was a drag or another button ended it.
+        x, y: the map position. Returns mouse.FIT or mouse.RELAYOUT if page.js has to do that."""
         press, self._press = self._press, None
         if press is None:
             return None

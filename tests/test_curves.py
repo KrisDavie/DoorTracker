@@ -1,4 +1,4 @@
-"""Where the lines between doors are drawn: drawing.curve, which both UIs draw."""
+"""The paths of the lines between doors: drawing.curve, which both UIs use."""
 
 from gui.Doors import drawing
 from gui.Doors.graph_model import Edge

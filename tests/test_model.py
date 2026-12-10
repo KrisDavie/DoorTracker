@@ -30,11 +30,11 @@ def test_nothing_is_drawn_on_a_part_that_stops_being_shown_when_the_player_turns
     model = new_model("Hyrule_Castle")
     door = "Mire Neglected Room NE"
     tile = DOORS[door].tile
-    # The part with Mire Warping Pool ES, an original trap door
+    # The part that contains Mire Warping Pool ES, a vanilla trap door
     guessed = Node(*tile, model.real_rooms.node("Mire Warping Pool ES").part)
     assert guessed != model.real_rooms.node(door)
     model.add_tile(tile, has_been_lit=True, player=point_in(model, tile, guessed.part))
-    # The guessed part has an icon: an original trap door's mark, which does not keep a part shown
+    # The guessed part has an icon, the vanilla trap door's. That kind of icon does not keep a part shown
     assert guessed in model.pos and any(model.rooms.node(marked) == guessed for marked in model.special_doors)
 
     model.arrive(door)

@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 
 from data.doors_sprite_data import REACHABLE
 from gui.Doors import drawing, hover, mouse, pictures, view
-from gui.Doors.drawing import BOSS_SIZE, COUNT_SIZE, KEY_PICTURES
+from gui.Doors.drawing import BOSS_SIZE, COUNT_SIZE
 from gui.Doors.mouse import Hit
 from gui.Doors.view import MAX_ZOOM, MIN_ZOOM
 from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, EnemySpot, GraphModel
@@ -66,7 +66,7 @@ STILL = 0.1
 
 @contextlib.contextmanager
 def wait_cursor():
-    """Show the wait cursor while this is open: laying out a big map can take a few seconds."""
+    """Show the wait cursor inside the with block. Used around a layout, which can take a few seconds on a big map."""
     QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
     try:
         yield
@@ -110,8 +110,8 @@ def draw_pixel_art(painter: QPainter, target: QRectF, picture: QPixmap) -> None:
 
 
 def draw_plate(painter: QPainter, x: float, y: float, side: float, colours: tuple[str, str], picture: QPixmap | None) -> None:
-    """Draw a square plate with its middle at (x, y), and a picture on it: as big as fits inside the plate's
-    edge, in the picture's own shape. colours: (fill, edge)."""
+    """Draw a square plate centred on (x, y) with a picture on it. The picture is scaled to fit inside the plate's
+    edge and keeps its aspect ratio. colours: (fill, edge)."""
     fill, edge = colours
     painter.setPen(QPen(QColor(edge), 1))
     painter.setBrush(QColor(fill))
@@ -123,7 +123,7 @@ def draw_plate(painter: QPainter, x: float, y: float, side: float, colours: tupl
 
 
 def pixmap(image: Image.Image) -> QPixmap:
-    """A picture gui/Doors/pictures.py cut, to draw."""
+    """Convert a PIL image to a QPixmap."""
     rgba = image.convert("RGBA")
     return QPixmap.fromImage(QImage(rgba.tobytes(), rgba.width, rgba.height, rgba.width * 4, QImage.Format.Format_RGBA8888).copy())
 
@@ -134,40 +134,28 @@ def rgb_image(image: Image.Image) -> QImage:
 
 
 class Assets:
-    """Pixmaps shared by all tabs, cut by gui/Doors/pictures.py when they are first drawn: supertile pictures at
-    several sizes, and the icons, bosses and enemies."""
+    """Pixmaps shared by all tabs, created on first use from gui/Doors/pictures.py: supertile pictures at several
+    sizes, icons, bosses and enemies."""
 
-    def __init__(self, eg_img: Image.Image | None):
+    def __init__(self, eg_img: Image.Image):
         self.eg_img = eg_img  # the whole EG map
         self._tiles: dict[tuple[Tile, bool], dict[int, QPixmap]] = {}
         self._thumbnails: dict[tuple[Tile, int], QPixmap] = {}
-        self._icons: dict[str, QPixmap] = {}
-        self._pot: QPixmap | None = None
-        self._bosses: dict[str, QPixmap] = {}
-        self._enemies: dict[str, QPixmap] = {}
+        self._pixmaps: dict[drawing.Picture, QPixmap | None] = {}
 
     def thumbnail(self, tile: Tile, size: int) -> QPixmap:
         """Supertile picture at an exact size, for the supertile picker."""
         key = (tile, size)
         if key not in self._thumbnails:
-            if self.eg_img is None:
-                image = QImage(size, size, QImage.Format.Format_RGB888)
-                image.fill(QColor("#444"))
-            else:
-                image = rgb_image(pictures.room(self.eg_img, tile).resize((size, size), Image.Resampling.BILINEAR, reducing_gap=2.0))
-            self._thumbnails[key] = QPixmap.fromImage(image)
+            scaled = pictures.room(self.eg_img, tile).resize((size, size), Image.Resampling.BILINEAR, reducing_gap=2.0)
+            self._thumbnails[key] = QPixmap.fromImage(rgb_image(scaled))
         return self._thumbnails[key]
 
     def tile(self, tile: Tile, wanted_px: float, trimmed: bool = False) -> QPixmap:
         """Supertile pixmap at the smallest stored size >= wanted_px. trimmed: with its dead rooms painted over."""
-        trimmed = trimmed and pictures.has_dead_rooms(tile)
         key = (tile, trimmed)
         if key not in self._tiles:
-            if self.eg_img is None:
-                image = QImage(256, 256, QImage.Format.Format_RGB888)
-                image.fill(QColor("#444"))
-            else:
-                image = rgb_image(pictures.room(self.eg_img, tile, trimmed))
+            image = rgb_image(pictures.room(self.eg_img, tile, trimmed))
             levels = {}
             for size in (512, 256, 128, 64):
                 scaled = (
@@ -183,32 +171,33 @@ class Assets:
                 return levels[size]
         return levels[512]
 
-    def pot(self) -> QPixmap:
-        if self._pot is None:
-            self._pot = pixmap(pictures.pot())
-        return self._pot
+    def pixmap_of(self, wanted: drawing.Picture | None) -> QPixmap | None:
+        """The pixmap for a drawing.Picture. None for None, and for an icon that has no picture."""
+        if wanted is None:
+            return None
+        if wanted.kind == "item":
+            return picture(wanted.name)  # items_panel.picture
+        if wanted not in self._pixmaps:
+            if wanted.name == REACHABLE:
+                self._pixmaps[wanted] = question_mark()
+            else:
+                cut = {"icon": pictures.icon, "boss": pictures.boss, "enemy": pictures.enemy}[wanted.kind](wanted.name)
+                self._pixmaps[wanted] = None if cut is None else pixmap(cut)
+        return self._pixmaps[wanted]
+
+    def icon(self, name: str) -> QPixmap | None:
+        return self.pixmap_of(drawing.Picture("icon", name))
 
     def boss(self, name: str) -> QPixmap:
-        if name not in self._bosses:
-            self._bosses[name] = pixmap(pictures.boss(name))
-        return self._bosses[name]
+        found = self.pixmap_of(drawing.Picture("boss", name))
+        assert found is not None
+        return found
 
     def enemy(self, kind: str) -> QPixmap:
         """The picture of a kind of enemy, one of kill_rooms.PICKS."""
-        if kind not in self._enemies:
-            self._enemies[kind] = pixmap(pictures.enemy(kind))
-        return self._enemies[kind]
-
-    def icon(self, name: str) -> QPixmap | None:
-        if name not in self._icons:
-            if name == REACHABLE:
-                self._icons[name] = question_mark()
-            else:
-                cut = pictures.icon(name)
-                if cut is None:
-                    return None
-                self._icons[name] = pixmap(cut)
-        return self._icons[name]
+        found = self.pixmap_of(drawing.Picture("enemy", kind))
+        assert found is not None
+        return found
 
 
 class RoomItem(QGraphicsItem):
@@ -471,7 +460,7 @@ class DoorsItem(QGraphicsItem):
         return self.page.model.enemy_spots(self.node)
 
     def counts(self) -> list[tuple[drawing.Count, QRectF]]:
-        """The room's counts of what is still to be had, and where each one's picture and number are drawn."""
+        """The node's counts, each with the rectangle that its picture and number are drawn in."""
         return [(count, QRectF(count.x, count.y, COUNT_SIZE * 3, COUNT_SIZE)) for count in self.page.dungeon.counts(self.node)]
 
     def paint(self, painter, option, widget=None):
@@ -486,7 +475,7 @@ class DoorsItem(QGraphicsItem):
             painter.drawRect(QRectF(check.x - half, check.y - half, CHECK_SIZE, CHECK_SIZE))
             # A key in a pot has a pot in its square, and one an enemy drops a key: fainter once collected. The
             # square's colour shows through around them
-            shown = page.assets.pot() if check.kind == "pot" else picture(KEY_PICTURES[check.kind]) if check.kind in KEY_PICTURES else None
+            shown = page.assets.pixmap_of(drawing.check_picture(check.kind))
             if shown is not None:
                 tall = drawing.check_picture_height(check.kind)
                 wide = tall * shown.width() / shown.height()
@@ -496,7 +485,7 @@ class DoorsItem(QGraphicsItem):
         # A boss room's boss. Until the player has picked it, a skull with a question mark on the corner
         half = BOSS_SIZE / 2
         for boss in self.bosses:
-            shown = page.assets.boss(boss.boss) if boss.boss else page.assets.icon("Skull")
+            shown = page.assets.pixmap_of(drawing.boss_picture(boss))
             draw_plate(painter, boss.x, boss.y, BOSS_SIZE, drawing.boss_plate(page.model, boss), shown)
             if not boss.boss:
                 corner = QRectF(boss.x + half - 6, boss.y - half, 6, 7)
@@ -511,7 +500,7 @@ class DoorsItem(QGraphicsItem):
         # A kill room's enemies
         for enemy in self.enemies:
             # Its picture, or a question mark until it is picked. Nothing for one that need not be killed
-            shown = page.assets.enemy(enemy.picture) if enemy.picture else page.assets.icon(REACHABLE) if enemy.kind is None else None
+            shown = page.assets.pixmap_of(drawing.enemy_picture(enemy))
             draw_plate(painter, enemy.x, enemy.y, ENEMY_SIZE, drawing.enemy_plate(page.model, enemy), shown)
         for dot in self.dots:
             look = drawing.door_look(page.model, dot.door, dot.door == page.dungeon.selected_door)
@@ -550,8 +539,8 @@ class CountsItem(QGraphicsItem):
         font.setBold(True)
         painter.setFont(font)
         for count, box in counts:
-            shown = assets.pot() if count.kind == "pot" else assets.icon("Skull")
-            assert shown is not None  # the sheet has a skull
+            shown = assets.pixmap_of(drawing.COUNT_PICTURES[count.kind])
+            assert shown is not None
             draw_pixel_art(painter, QRectF(box.left(), box.top(), COUNT_SIZE, COUNT_SIZE), shown)
             # White on a black edge, to read over the room
             for dx, dy, colour in ((0.5, 0.5, "black"), (-0.5, -0.5, "black"), (0.5, -0.5, "black"), (-0.5, 0.5, "black"), (0, 0, "white")):
@@ -645,8 +634,8 @@ class IconItem(QGraphicsItem):
 
 
 class LinkItem(QGraphicsPathItem):
-    """A link, interior connection, drop or warp between two doors. It is made anew whenever the map's data changes,
-    and its path is redrawn every time either room moves."""
+    """A link, interior connection, drop or warp between two doors. Recreated whenever the map's data changes. Its
+    path is recomputed whenever either room moves."""
 
     def __init__(self, page: GraphPage, line: drawing.Line):
         super().__init__()
@@ -838,7 +827,7 @@ class GraphView(QGraphicsView):
 
 
 class GraphPage(QWidget):
-    """One dungeon tab: draws a DungeonMap, and passes on what the mouse does to it."""
+    """One dungeon's tab. Draws a DungeonMap and passes mouse input to gui/Doors/mouse.py."""
 
     def __init__(self, top: MainWindow, dungeon: DungeonMap, assets: Assets, use_gl: bool = True):
         super().__init__()
@@ -858,8 +847,8 @@ class GraphPage(QWidget):
         self._tip_timer.setInterval(TIP_DELAY)
         self._tip_timer.timeout.connect(self._show_tip)
         self._focus: Node | None = None  # hovered room; links not touching it are faded
-        self._press: mouse.Press | None = None  # of the left button
-        self._press_at = QPointF()  # where the mouse last was while it is held, in view pixels
+        self._press: mouse.Press | None = None  # the left button's press, while it is down
+        self._press_at = QPointF()  # the mouse position at the last move of that press, in view pixels
         self._rooms: dict[Node, RoomItem] = {}
         self._doors: dict[Node, DoorsItem] = {}
         self._labels: dict[Node, LabelItem] = {}
@@ -868,7 +857,7 @@ class GraphPage(QWidget):
         self._reach: ReachItem | None = None
         self._rubber: QGraphicsLineItem | None = None
         self._player: PlayerItem | None = None  # made anew by rebuild, like every scene item
-        self._player_node: Node | None = None  # where the player was at the last player_moved
+        self._player_node: Node | None = None  # the player's node at the last player_moved
         self._settling_size = False
 
         self.scene = QGraphicsScene(self)
@@ -920,7 +909,7 @@ class GraphPage(QWidget):
     # ------------------------------------------------------------------ options
 
     def option_changed(self, name: str) -> None:
-        """Show a setting's new value. What it does to the map is the DungeonMap's to do."""
+        """Update the tab for a changed setting. The DungeonMap applies the setting to the model itself."""
         value = self.settings[name]
         if name == "labels":
             for label in self._labels.values():
@@ -1060,15 +1049,16 @@ class GraphPage(QWidget):
             self.fit_view()
 
     def map_replaced(self) -> None:
-        """The map is another one, with its own camera. With none, rebuild fits it in view once the tab is shown."""
+        """A different map was loaded. Rebuild, and use its saved camera if it has one. If it has none, rebuild fits
+        the map once the tab is shown."""
         self.rebuild()
         if self.dungeon.camera is not None:
-            self._settling_size = False  # the next resize would fit the map in place of this camera
+            self._settling_size = False  # otherwise the next resize would call fit_view and discard this camera
             self.view.set_camera(*self.dungeon.camera)
 
     def rooms_moved(self) -> None:
         self.update_positions()
-        # What pushes a block can change even if no room moved
+        # The repulsion shapes can change even if no room moved
         self._refresh_reach()
 
     def player_moved(self) -> None:
@@ -1129,10 +1119,10 @@ class GraphPage(QWidget):
         return None
 
     def hit_at(self, event) -> Hit:
-        """What is under the mouse: what is drawn on top there. A door dot is drawn over a link's end, and an icon over
-        its door; what is on a room is drawn over a link across it."""
+        """The topmost thing under the mouse, in drawing order: an icon is over its door, a door dot is over a link's
+        end, and a room's checks, plates and counts are over a link that crosses the room."""
         view_pos = event.position().toPoint()
-        # The item under the mouse, or the nearest parent of it, that says what it is
+        # The item under the mouse, or its nearest parent, that has a hit attribute
         item = self.view.itemAt(view_pos)
         found: Hit | None = None
         while item is not None and found is None:
@@ -1144,12 +1134,12 @@ class GraphPage(QWidget):
             door = self.door_at(scene_pos)
             if door is not None:
                 return Hit(door=door)
-        # Check squares and plates are not separate items either
+        # Checks, plates and counts are painted by DoorsItem, not separate items, so test their rectangles here
         node = hit.node if hit.edge is None else self.node_at(scene_pos)
         if node is not None and node in self._doors:
             x, y = self.model.pos[node]
-            # A plate before a check, as it is drawn over one. Far out, a check is clicked from further off than its
-            # square reaches
+            # Plates are tested before checks because they are drawn over them. When zoomed out, a check's hit area
+            # is larger than its square
             for enemy in self._doors[node].enemies:
                 if abs(scene_pos.x() - x - enemy.x) <= ENEMY_SIZE / 2 and abs(scene_pos.y() - y - enemy.y) <= ENEMY_SIZE / 2:
                     return Hit(node=node, enemy=(enemy.room, enemy.number))
@@ -1166,7 +1156,7 @@ class GraphPage(QWidget):
         return hit
 
     # ------------------------------------------------------------------- mouse
-    # What each click does is decided in gui/Doors/mouse.py
+    # gui/Doors/mouse.py decides what each click does
 
     def on_press(self, event):
         self.view.setFocus()

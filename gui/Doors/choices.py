@@ -1,6 +1,4 @@
-"""What can be picked in the dialogs that put an icon on a door or add a supertile, and where each choice is in its
-dialog. The desktop window and the web page both build their dialogs from this.
-"""
+"""The contents and layout of the door icon picker and the supertile picker. Both UIs build their dialogs from this."""
 
 from dataclasses import dataclass
 from functools import cache
@@ -10,10 +8,9 @@ from data.vanilla_data import vanilla_layout_optimized
 from data.worlds_data import World
 from gui.Doors.rooms import SUPERTILES, Tile
 
-Place = tuple[int, int]  # row and column
+Place = tuple[int, int]  # (row, column)
 
-# The icons to put on a door, by row: the marks; the items, with the two keys; the equipment; the upgrades. The sheet's
-# slash mark is not here: it is the first sword
+# The door icon picker's rows. "Slash Door" is left out: Fighter Sword is used for it
 ICON_ROWS = (
     ("Bomb Door", "Dash Door", "Trap Door", "Skull", "Checkmark", "Crossmark", "Peg Switch", "Blue Peg", "Orange Peg", "Drop"),
     ("Bow", "Blue Boomerang", "Red Boomerang", "Hookshot", "Bombs", "Mushroom", "Magic Powder", "Fire Rod", "Ice Rod", "Lamp"),
@@ -22,24 +19,24 @@ ICON_ROWS = (
     ("Fighter Sword", "Master Sword", "Tempered Sword", "Golden Sword", "Blue Shield", "Red Shield", "Mirror Shield", "Green Mail", "Blue Mail", "Red Mail"),
     ("Magic Upgrade (1/2)", "Magic Upgrade (1/4)"),
 )
-MOST_ENTRANCES = 4  # that a dungeon has
+MOST_ENTRANCES = 4  # the most entrances any dungeon has
 
 
 def ways_in(world: World) -> dict[str, int]:
-    """The row of icons under ICON_ROWS, after a gap: icon -> its column. They are the dungeon's entrances and a place
-    the player can get to, which is in the same column for every dungeon, and the chicken at the end."""
+    """The picker's last row, shown below ICON_ROWS: icon -> column. The dungeon's entrances come first, then REACHABLE
+    in column MOST_ENTRANCES for every dungeon, and CHICKEN in the last column."""
     entrances = {name: column for column, name in enumerate(dungeon_lobbies[world])}
     return {**entrances, REACHABLE: MOST_ENTRANCES, CHICKEN: len(ICON_ROWS[0]) - 1}
 
 
 @dataclass(frozen=True)
 class TilePage:
-    """One dungeon's tab of the supertiles to add."""
+    """One dungeon's tab in the supertile picker."""
 
     dungeon: str
     title: str
-    layout: dict[Tile, Place]  # the original game's layout of the dungeon
-    others: dict[Tile, Place]  # its supertiles that are not in that, in rows as wide, after a gap
+    layout: dict[Tile, Place]  # the dungeon's vanilla layout
+    others: dict[Tile, Place]  # the dungeon's other supertiles, in rows of the layout's width. Shown below the layout
 
 
 @cache

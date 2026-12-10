@@ -23,6 +23,12 @@ from data.room_bounds import room_bounds
 
 Tile = tuple[int, int]  # a supertile, as (column, row) on the EG map
 Box = tuple[float, float, float, float]  # left, top, right, bottom
+SUPERTILE = 512  # side of a supertile, in game pixels. The EG map picture has the same scale
+
+
+def has_dead_rooms(tile: Tile) -> bool:
+    """Whether a supertile has rooms that Trim Rooms paints over in its picture."""
+    return bool(room_bounds.get(tile, {}).get("dead"))
 
 
 def tile_of(room: int) -> Tile:

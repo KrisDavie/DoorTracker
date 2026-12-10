@@ -1,5 +1,5 @@
-// The menu bar, the map's right click menu, the Seed, View and Tracking panels, and the dialogs. What is in the panels
-// comes from gui/Doors/options.py, which the desktop window builds its own from.
+// The menu bar, the map's context menu, the Seed, View and Tracking panels, and the dialogs. The panels' contents come
+// from gui/Doors/options.py, as on the desktop.
 
 const $ = (id) => document.getElementById(id);
 
@@ -14,7 +14,7 @@ function element(tag, properties = {}, ...children) {
 const menus = [...document.querySelectorAll(".menu")];
 const openMenu = () => menus.find((menu) => menu.firstElementChild.ariaExpanded === "true");
 
-// Moves the focus up or down a menu's items, round from one end to the other
+// Moves the focus to the next or previous item of a menu, wrapping at the ends
 function moveFocus(menu, step) {
   const entries = [...menu.querySelectorAll("button")], at = entries.indexOf(document.activeElement);
   entries.at(at < 0 ? (step > 0 ? 0 : -1) : (at + step) % entries.length).focus();
@@ -27,7 +27,7 @@ function showMenu(shownMenu) {
 for (const menu of menus) {
   const [title, items] = menu.children;
   title.onclick = () => showMenu(openMenu() === menu ? null : menu);
-  // With one menu open, moving to another's title opens that one
+  // While a menu is open, hovering another menu's title opens that menu
   title.onpointerenter = () => { if (openMenu()) showMenu(menu); };
   items.onclick = () => showMenu(null);
   menu.onkeydown = (event) => {
@@ -49,12 +49,12 @@ for (const menu of menus) {
 }
 addEventListener("pointerdown", (event) => { if (!event.target.closest(".menu")) showMenu(null); });
 
-// ---------------------------------------------------------------- right click menu
+// ---------------------------------------------------------------- context menu
 
 const contextMenu = $("context-menu");
-let menuClosed = () => {}; // gives the menu's promise what was picked
+let menuClosed = () => {}; // resolves showContextMenu's promise
 
-// Shows a menu of these labels at a point of the window, and returns the one picked, or null
+// Shows a context menu at (x, y) in the window. Returns a promise of the label picked, or null
 function showContextMenu(x, y, labels) {
   closeContextMenu(null);
   contextMenu.replaceChildren(...labels.map((label) => {
@@ -86,16 +86,16 @@ contextMenu.onkeydown = (event) => {
 };
 addEventListener("pointerdown", (event) => { if (!contextMenu.contains(event.target)) closeContextMenu(null); });
 addEventListener("blur", () => closeContextMenu(null));
-// The browser's own menu is only for links. A right click on the map can open a dialog or the menu above, and the
-// browser then takes the click to be on that
+// Suppress the browser's context menu everywhere except on links. Doing it only on the canvas is not enough: a right
+// click on the map can open a dialog or the context menu, and the contextmenu event then targets that element
 addEventListener("contextmenu", (event) => { if (!event.target.closest("a")) event.preventDefault(); });
 
 // ---------------------------------------------------------------- panels
 
-const controls = {}; // by name: each has show(value), and the input to disable
+const controls = {}; // name -> {input, show(value)}. input is the element to disable
 
 function buildPanels(panels, settings, changed, actions) {
-  // changed(name, value): a control was used to change its setting. actions: what each button does, by name
+  // changed(name, value): called when the user changes a setting's control. actions: button name -> handler
   const button = (name, label, properties) => element("button", { textContent: label, onclick: () => actions[name](), ...properties });
   const buildRow = (row) => {
     if (row.kind === "Buttons") return [element("div", { className: "row wide" }, ...row.buttons.map(([name, label]) => button(name, label)))];
@@ -159,8 +159,8 @@ function buildPanels(panels, settings, changed, actions) {
 
 let lastQuestion = Promise.resolve();
 
-// Shows a message and returns the answer picked. Each question waits for the one before it to be answered.
-// isWarning: Enter picks the last answer, not the first
+// Shows a message dialog. Returns a promise of the answer picked. Questions are queued and shown one at a time.
+// isWarning: the last answer gets the focus, instead of the first
 function askQuestion(title, text, answers, { isHtml = false, isWarning = false } = {}) {
   lastQuestion = lastQuestion.then(() => new Promise((resolve) => {
     const dialog = $("question"), body = dialog.querySelector(".text");
@@ -178,12 +178,12 @@ function askQuestion(title, text, answers, { isHtml = false, isWarning = false }
   return lastQuestion;
 }
 
-// Gives each choice its place in rows of this many
+// Gives each choice a row and column, with `across` choices per row
 const inRows = (choices, across) => choices.map((choice, place) => ({ ...choice, row: Math.floor(place / across), column: place % across }));
 
-// Shows pictures to pick from, and returns the value of the one clicked, or null if the picker is closed.
-// pages: [{title, groups}], with a tab for each if there is more than one. first: the number of the one shown first
-// groups: each a list of choices in a grid of its own: {value, title, row, column, picture or else text, taken}
+// Shows a picture picker. Returns a promise of the clicked choice's value, or null if the picker is closed.
+// pages: [{title, groups}]. With more than one page, each gets a tab. first: index of the page shown first
+// groups: lists of choices, each list in its own grid. A choice is {value, title, row, column, picture or text, taken}
 function pickPicture(title, pages, size, { first = 0, pixels = true } = {}) {
   const dialog = $("picker"), tabs = dialog.querySelector(".picker-tabs");
   let picked = null;

@@ -1,4 +1,4 @@
-"""What the mouse does to a map, as both the window and the web page have it done: gui/Doors/mouse.py."""
+"""Mouse handling shared by both UIs: gui/Doors/mouse.py."""
 
 import asyncio
 
@@ -73,7 +73,7 @@ def test_a_click_on_an_annotation_clicks_its_door_and_a_right_click_removes_it()
 
     click(dungeon, Hit(icon=door))
     assert dungeon.selected_door == door
-    # A click on the background lets go of it
+    # A click on the background cancels the link
     click(dungeon, Hit())
     assert dungeon.selected_door is None
     right_click(dungeon, Hit(icon=door))

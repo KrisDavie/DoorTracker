@@ -204,7 +204,7 @@ def test_the_auto_tracking_box_turns_tracking_on_and_off_and_shows_whether_it_is
     assert not box.isChecked()
     box.click()
     assert runs == [None] and tracker.tracking
-    # The window's title says what it is doing
+    # The window title shows the tracking status
     assert window.windowTitle() == "Janker Door Tracker - Connecting to SNI..."
     box.click()
     assert not tracker.tracking
@@ -223,13 +223,13 @@ def test_whether_tracking_is_on_is_kept_as_the_user_set_it(window, runs):
 
     box.click()
     assert kept() is True
-    # Stopped by something else, as by a race ROM
+    # Stopped by the tracker, not the user: for example on a race ROM
     tracker.stop_tracking()
     assert kept() is True
     box.click()
     box.click()
     assert kept() is False
-    # Started by something else, as by Force Auto-Tracking
+    # Started by the tracker, not the user: for example by Force Auto-Tracking
     tracker.start_tracking(forced=True)
     assert kept() is False
     window.panels.buttons["reconnect"].click()
@@ -248,7 +248,7 @@ def test_the_device_list_shows_the_one_in_use_and_picking_another_tracks_that_on
     assert devices.currentText() == "fake://other" and devices.isEnabled() and runs == [None]
     QTest.keyClick(devices, Qt.Key.Key_Up)
     assert runs == [None, "fake://snes"]
-    # The pick is kept for the next launch, and is the one a reconnect asks for
+    # The pick is saved in the settings, and a reconnect uses it
     assert new_tracker(tracker.storage).settings["device"] == "fake://snes"
     window.panels.buttons["reconnect"].click()
     assert runs == [None, "fake://snes", "fake://snes"]

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from gui.Doors.graph_model import CheckState, DoorState
 
-DOOR_RADIUS = 5.5  # an unexplored door; linked and interior doors are drawn smaller
+DOOR_RADIUS = 5.5  # radius of a door's dot, before DoorStyle.scale
 
 DUNGEON_COLOURS = {
     "Hyrule_Castle": "#566573",
@@ -26,7 +26,7 @@ UNKNOWN_DUNGEON_COLOUR = "#666666"
 
 BACKGROUND = "#eef0f3"
 DOOR_OPEN = "#1fd655"
-BLOCKED = "#e0262c"  # a door or a check the player's items do not let them get to
+BLOCKED = "#e0262c"  # a door or check that the player's items cannot reach
 DOOR_LINKED = "#9aa0a6"
 DOOR_INTERIOR = "#1b2a8a"
 DOOR_SELECTED = "#ff9800"
@@ -34,7 +34,7 @@ PLAYER = "#e60000"
 EDGE_FADED = "#c9cdd4"
 WARP_COLOUR = "#7b4fc4"
 DROP_COLOUR = "#4a4f57"
-JOINED_COLOUR = "white"  # a link whose two rooms are joined at the doorway
+JOINED_COLOUR = "white"  # a joined link
 INTERIOR_COLOUR = "#222"  # a connection inside a supertile
 OUTLINE = "#111"  # around a door dot or a check
 
@@ -42,16 +42,15 @@ OUTLINE = "#111"  # around a door dot or a check
 @dataclass(frozen=True)
 class DoorStyle:
     fill: str
-    scale: float  # of DOOR_RADIUS
+    scale: float  # multiplies DOOR_RADIUS
     outline: float  # width
     edge: str = OUTLINE  # the outline's colour
 
 
-# How a door dot is drawn, by its state
 DOOR_STYLES = {
     DoorState.OPEN: DoorStyle(DOOR_OPEN, 1.0, 1.5),
     DoorState.BLOCKED: DoorStyle(BLOCKED, 1.0, 1.5),
-    # Hollow, as a check the map does not lead to is
+    # Drawn hollow, like CheckState.UNROUTED
     DoorState.UNROUTED: DoorStyle(OUTLINE, 1.0, 2, DOOR_OPEN),
     DoorState.LINKED: DoorStyle(DOOR_LINKED, 0.7, 1),
     DoorState.INTERIOR: DoorStyle(DOOR_INTERIOR, 0.7, 1),
@@ -64,18 +63,18 @@ class CheckStyle:
     outline: str
 
 
-# How a check's square is drawn until it is collected; then it is the grey of a linked door
+# Uncollected checks. A collected check uses CHECK_COLLECTED
 CHECK_STYLES = {
     CheckState.OPEN: CheckStyle(DOOR_OPEN, OUTLINE),
     CheckState.BLOCKED: CheckStyle(BLOCKED, OUTLINE),
-    # Hollow: it may well be findable, but the map does not show the way yet
+    # Drawn hollow: the map has no route to the check yet
     CheckState.UNROUTED: CheckStyle(OUTLINE, DOOR_OPEN),
     CheckState.UNROUTED_BLOCKED: CheckStyle(OUTLINE, BLOCKED),
 }
 CHECK_COLLECTED = CheckStyle(DOOR_LINKED, OUTLINE)
 
-# What a boss, or one of a kill room's enemies, is drawn on: light, as two kinds of enemy are all but black. Red
-# while the player's items do not beat it, and grey for an enemy that need not be killed
+# Plate fills for bosses and kill room enemies. PLATE is light because two enemy pictures are nearly black.
+# PLATE_BLOCKED: the player's items cannot beat it. PLATE_NA: an enemy set to N/A
 PLATE = "#e4e7ec"
 PLATE_BLOCKED = "#f2a3a6"
 PLATE_NA = DOOR_LINKED

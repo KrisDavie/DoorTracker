@@ -1,4 +1,4 @@
-"""The map kept between launches, and which map is shown for a seed."""
+"""Autosave, and which map is loaded for a seed."""
 
 import asyncio
 import os
@@ -55,7 +55,7 @@ def test_a_change_is_saved_and_the_next_window_gets_the_map_back(open_window, tm
     first.pages[TAB].view.set_camera(120, -40, 0.5)
     QTest.qWait(50)
 
-    # Saved by the change, before the window closes
+    # The change triggered the save: the window is still open
     saved = yaml.safe_load((tmp_path / "autosave-0102030405.yaml").read_text())
     assert len(saved[TAB]["door_links"]) == 3
 
@@ -86,7 +86,7 @@ def test_the_rooms_are_saved_again_after_a_change_while_they_keep_moving():
     add_rooms(tracker, 1)
     tracker.autosave_due()
     assert tracker.ui.save_delay == DRIFT_SAVE_DELAY
-    # Once: not for as long as the tracker is open
+    # The extra save happens once, not repeatedly
     tracker.autosave_due()
     assert tracker.ui.save_delay is None
 
@@ -131,7 +131,7 @@ def test_a_damaged_autosave_is_reported_and_left_alone(damage):
 
     tracker = launch(storage)
     assert tracker.ui.warnings == ["Autosave not loaded"]
-    # Off for this run, and not for the next
+    # Off for this session only
     assert not tracker.autosave_on and tracker.settings["autosave"] is True
 
     # Nothing is saved over it, even on close
@@ -197,7 +197,7 @@ def test_a_map_with_no_seed_only_replaces_a_seeds_saved_map_if_told_to(answer):
     add_rooms(tracker, 1)
     loose_map = links(tracker)
 
-    # False tells the auto-tracker to stop, and it stays off at the next launch
+    # False tells the auto-tracker to stop. The tracking setting is saved as off
     assert see_seed(tracker, SEED_A) is (answer != DISCONNECT)
     assert tracker.settings["tracking"] is (answer != DISCONNECT)
     assert tracker.ui.asked == ["Saved map found"]
@@ -243,7 +243,7 @@ def test_only_the_seeds_saved_most_recently_keep_their_maps():
         add_rooms(tracker, 1)
         tracker.save_now()
     assert sorted(name for name in storage if is_autosave(name)) == [autosave_name(SEED_A), autosave_name(seed_c)]
-    # A launch goes on from the list
+    # A new launch reads the saved list of autosaves
     tracker = launch(storage)
     tracker.set_setting("autosaves_kept", 1)
     tracker.save_now()
@@ -309,7 +309,7 @@ def test_new_while_connected_warns_first(answer):
     tracker.connected = True
 
     asyncio.run(tracker.new_map())
-    # The auto-tracker reads the game again straight away
+    # The auto-tracker's next reading
     see_seed(tracker, SEED_A)
     assert tracker.ui.asked == ["Connected to a game"]
     assert tracker.seed_hash == SEED_A

@@ -1,11 +1,10 @@
-// The items panel, over the bottom right corner of the map. What is in it comes from gui/Doors/items.py, which the
-// desktop window builds its own from.
+// The items panel, over the bottom right corner of the map. Its contents come from gui/Doors/items.py, as on the desktop.
 
 const itemCells = { slots: [], hearts: null, smallKeys: {}, bigKeys: {} };
-const shownSlots = []; // what each slot last showed, as JSON
+const shownSlots = []; // the JSON of each slot as last shown
 
 function buildItems({ places, heartsPlace, dungeons }, { clickSlot, clickHearts, clickSmallKeys, clickBigKey, toggle }) {
-  // Each is called with 1 for a click and -1 for a right click, after what was clicked
+  // The click handlers take a step as their last argument: 1 for a click, -1 for a right click
   const cell = (clicked, properties = {}) => element("button", { onclick: () => clicked(1), oncontextmenu: () => clicked(-1), ...properties });
   const inGrid = (made, [row, column]) => {
     made.className = "cell";
@@ -35,11 +34,11 @@ function showItemsOpen(isOpen) {
   $("items-tab").ariaExpanded = String(isOpen);
 }
 
-// held: what page.py's held() gives
+// held: the result of page.py's held()
 function showHeld(held) {
   const picture = (path) => element("img", { src: encodeURI(path), alt: "" });
   held.slots.forEach((slot, number) => {
-    // One that is the same is left alone: its pictures would be loaded again
+    // Skip unchanged slots: replacing the img elements would load the pictures again
     if (JSON.stringify(slot) === shownSlots[number]) return;
     shownSlots[number] = JSON.stringify(slot);
     const { pictures, lit, count, tip, hidden } = slot, cell = itemCells.slots[number];

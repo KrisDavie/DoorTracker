@@ -1,6 +1,6 @@
-"""The Seed, View and Tracking panels: the window's settings, over the top right corner of the map. Each has a tab
-that opens and closes it, and one is open at a time. There is one of each for the window, as the settings are the
-same in every dungeon's tab. The window's layout keeps them in that corner. What is in them is in gui/Doors/options.py.
+"""The Seed, View and Tracking panels, over the top right corner of the map. Each has a tab that opens and closes it,
+and only one is open at a time. The window has one set of panels, shared by all dungeon tabs. gui/Doors/options.py
+defines their contents.
 """
 
 from collections.abc import Callable, Mapping

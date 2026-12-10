@@ -1,6 +1,6 @@
-"""Stands in for the grpc package in the browser: calls SNI over gRPC-Web, which it serves on port 8190.
+"""Replaces the grpc package in the browser. Calls SNI over gRPC-Web, which SNI serves on port 8190.
 
-Has only what sni_tracker.py uses. install() must run before sni_tracker is imported.
+Implements only what sni_tracker.py uses. install() must run before sni_tracker is imported.
 """
 
 import sys
@@ -26,10 +26,10 @@ class Channel:
         return call
 
     def stream_stream(self, *_args, **_options):
-        return None  # the stubs make these, and the tracker calls none
+        return None  # the generated stubs create these, but sni_tracker.py never calls them
 
     async def _post(self, path: str, message: bytes) -> bytes:
-        from js import Object, fetch  # not at the top: see preload.py
+        from js import Object, fetch  # not at module level: see preload.py
 
         options = {
             "method": "POST",
@@ -41,7 +41,7 @@ class Channel:
             body = (await response.arrayBuffer()).to_bytes()
         except JsException as error:
             raise AioRpcError(f"SNI cannot be reached: {error}") from error
-        # An error with no reply has its status in the headers, otherwise it is in the last frame
+        # The gRPC status is in the HTTP headers if the response has no body, otherwise in the trailer frame
         status = {name: response.headers.get(name) for name in ("grpc-status", "grpc-message")}
         reply = b""
         while body:

@@ -1,4 +1,4 @@
-"""The dialogs that pick an icon, a boss, an enemy or a supertile. Each has the one picked in choice."""
+"""The picker dialogs for icons, bosses, enemies and supertiles. After exec(), choice holds what was picked."""
 
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
@@ -11,7 +11,7 @@ from gui.Doors.kill_rooms import NA, PICKS
 
 
 class Picker(QDialog):
-    """A dialog of buttons, each named for what it picks: choice is the name of the one clicked."""
+    """A grid of buttons. Clicking one sets choice to the button's name and accepts the dialog."""
 
     def __init__(self, parent, title):
         super().__init__(parent)
@@ -25,8 +25,8 @@ class Picker(QDialog):
         self.accept()
 
     def _button(self, name: str, picture: QPixmap | None, side: int, taken: bool = False) -> QToolButton:
-        """A button that picks this name: with its picture, enlarged to this many pixels across with hard edges,
-        or with its name where it has none. taken: it cannot be picked, and is greyed out."""
+        """A button for name. It shows picture scaled to side pixels without smoothing, or the name as text if
+        picture is None. taken: the button is disabled and darkened."""
         button = QToolButton()
         if picture is None:
             button.setText(name)
@@ -34,7 +34,7 @@ class Picker(QDialog):
             picture = picture.scaled(side, side, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.FastTransformation)
             icon = QIcon(picture)
             if taken:
-                # Dark, where Qt's own greying of a button that cannot be pressed is pale
+                # Qt's default disabled icon is too pale, so use a darkened picture for the disabled state
                 painter = QPainter(picture)
                 painter.fillRect(picture.rect(), QColor(0, 0, 0, 190))
                 painter.end()
@@ -43,31 +43,29 @@ class Picker(QDialog):
             button.setIconSize(QSize(side, side))
             button.setToolTip(name.replace("_", " "))
         button.setEnabled(not taken)
-        # Signals go to methods, never lambdas: Qt keeps a lambda that holds a widget alive, and the widget with it
+        # Connected to a method, not a lambda: a lambda that captures a widget keeps it alive after it closes
         button.setObjectName(name)
         button.clicked.connect(self._pick)
         return button
 
 
 class IconPicker(Picker):
-    """The icons to put on a door."""
+    """Picks an icon for a door."""
 
     SIDE = 32
 
     def __init__(self, parent, assets, world, taken):
-        """taken: the entrances the map already has, which are greyed out."""
+        """taken: entrances already on the map. Their buttons are disabled."""
         super().__init__(parent, "Annotate door")
         for row, names in enumerate(ICON_ROWS):
             for column, name in enumerate(names):
                 self.grid.addWidget(self._button(name, assets.icon(name), self.SIDE), row, column)
-        self.grid.setRowMinimumHeight(len(ICON_ROWS), 8)  # a gap above the ways in
+        self.grid.setRowMinimumHeight(len(ICON_ROWS), 8)  # a gap above the ways_in row
         for name, column in ways_in(world).items():
             self.grid.addWidget(self._button(name, assets.icon(name), self.SIDE, name in taken), len(ICON_ROWS) + 1, column)
 
 
 class BossPicker(Picker):
-    """The bosses a boss room can have, to pick the one it has."""
-
     ACROSS = 5
     SIDE = 64
 
@@ -78,8 +76,6 @@ class BossPicker(Picker):
 
 
 class EnemyPicker(Picker):
-    """The kinds one of a kill room's enemies can be, to pick the one it is."""
-
     ACROSS = 10
     SIDE = 40
 
@@ -87,7 +83,7 @@ class EnemyPicker(Picker):
         super().__init__(parent, "Enemy")
         for place, kind in enumerate([*PICKS, NA]):
             button = self._button(kind, None if kind == NA else assets.enemy(kind), self.SIDE)
-            # All one size, the one with no picture too
+            # A fixed size, so that the N/A button, which has no picture, matches the others
             button.setFixedSize(self.SIDE + 8, self.SIDE + 8)
             self.grid.addWidget(button, place // self.ACROSS, place % self.ACROSS)
 
@@ -96,7 +92,7 @@ class EgPicker(QDialog):
     """Pick a supertile to add. Each dungeon's tab is its vanilla layout, with its other supertiles underneath."""
 
     def __init__(self, parent, assets, dungeon, unavailable):
-        """dungeon: the one whose tab is shown first. unavailable: the supertiles that cannot be picked."""
+        """dungeon: the tab to show first. unavailable: supertiles whose buttons are disabled."""
         super().__init__(parent)
         self.setWindowTitle("Add supertile")
         self.choice = None
@@ -124,7 +120,6 @@ class EgPicker(QDialog):
         button.setIcon(QIcon(assets.thumbnail(tile, 96)))
         button.setIconSize(QSize(96, 96))
         button.setToolTip(rooms.WHOLE.title(rooms.Node(*tile)))
-        # Disabled if already on the map or used up
         button.setEnabled(tile not in unavailable)
         button.clicked.connect(self._pick)
         self.buttons[tile] = button

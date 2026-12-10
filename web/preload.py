@@ -1,6 +1,7 @@
-"""Imports what page.py is going to, up to what the browser can keep for the next visit: see pythonMemory in page.js.
+"""Imports the modules page.py needs that do not use JavaScript. page.js saves Python's memory after this import and
+restores it on the next visit: see pythonMemory in page.js.
 
-Python's memory cannot be saved once it refers to anything of JavaScript's, so nothing here may import js at the top.
+The memory cannot be saved once it references a JavaScript object, so nothing here may import js at module level.
 """
 
 import grpc_web
@@ -13,4 +14,4 @@ import gui.Doors.mouse  # noqa: E402, F401
 import gui.Doors.tracker  # noqa: E402, F401
 from ALttPDoorRandomizer.source.enemizer.DamageTables import DamageTable  # noqa: E402
 
-DamageTable()  # slow to read the first time, and the randomizer then keeps what it read
+DamageTable()  # slow the first time. The randomizer caches the result, so the saved memory includes it

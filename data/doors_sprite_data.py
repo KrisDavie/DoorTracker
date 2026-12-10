@@ -3,6 +3,7 @@ from data.worlds_data import World
 
 ITEM_SHEET_PATH = Path(__file__).parent / "Doors_Sheet.png"
 POT_PATH = Path(__file__).parent / "Pot.png"  # a pot on its stand, cut from the map's picture
+POT = "Pot"  # icon name of the pot picture. Not in all_icons, so the door icon picker does not offer it
 
 
 item_table = {

@@ -1,23 +1,23 @@
-// Draws the map and handles the mouse. What is on the map, and what a click does to it, is decided in Python: page.py.
+// Draws the map and handles mouse input. page.py supplies what to draw, and handles the clicks.
 
 const canvas = $("map"), context = canvas.getContext("2d");
 let ui; // page.py's Page
 let tracker; // its Tracker
 let dungeon; // the DungeonMap shown
-let contents; // what page.py's contents() gives
-let settings = {}; // a copy of the tracker's
+let contents; // the result of page.py's contents()
+let settings = {}; // a copy of tracker.settings
 let scene = { rooms: [], icons: [], links: [] };
 let positions = { rooms: [], player: null, pushes: [], links: [] };
-const cameras = {}; // by dungeon: {x, y, zoom}, the point at the middle of the view. Changed by moveCamera
-let shown = null; // dungeon's name
+const cameras = {}; // dungeon name -> {x, y, zoom}. (x, y) is the map point at the centre of the view
+let shown = null; // name of the dungeon shown
 let sceneStale = false, positionsStale = false, heldStale = true, hoverStale = false, frameAsked = false;
-let optionsToSet = {}; // changed in the panels since the last frame
+let optionsToSet = {}; // settings changed in the panels since the last frame
 let frameTimes = [], drawMs = 0;
-let mouse = null; // where the mouse is over the map, from the canvas's top left corner
-let hover = { text: "" }; // what it is over: see hitAt
-let focusedRoom = null; // number of the room it is over. Links that do not touch it are faded
-let press = null; // the mouse button held down: which, where, and whether it has been dragged
-let menuAt = [0, 0]; // where the last click was, for a menu it opens
+let mouse = null; // mouse position relative to the canvas, or null when it is not over the map
+let hover = { text: "" }; // the result of hitAt(mouse)
+let focusedRoom = null; // index of the room under the mouse. Links that do not touch it are faded
+let press = null; // the button held down: {pointer, button, at, moved}
+let menuAt = [0, 0]; // position of the last click, where a context menu opens
 
 // ---------------------------------------------------------------- called by page.py
 
@@ -26,7 +26,7 @@ globalThis.page = {
   mapReplaced(name, savedCamera) {
     const camera = JSON.parse(savedCamera);
     if (camera) cameras[name] = { x: camera[0], y: camera[1], zoom: camera[2] };
-    else delete cameras[name]; // fitted when it is next drawn
+    else delete cameras[name]; // frame() fits a map that has no camera
     if (name === shown) page.mapChanged();
   },
   roomsMoved() { positionsStale = true; redraw(); },
@@ -78,20 +78,20 @@ globalThis.page = {
   },
 };
 
-// What a setting changes that the tracker does not say: a setting that changes the map comes with mapChanged or roomsMoved
+// Applies a setting change on the page. If the setting also changes the map, the tracker calls mapChanged or roomsMoved
 function optionShown(name) {
   $("fps").hidden = !settings.show_fps;
   showItemsOpen(settings.show_items);
   if (name === "show_checks") sceneStale = true;
   else if (name === "show_repulsion") positionsStale = true;
-  else if (name === "mode") heldStale = true; // which items there are
+  else if (name === "mode") heldStale = true; // the mode decides which slots are shown
   redraw();
 }
 
-// Laying out a big map can take a few seconds, and the page does nothing else meanwhile
+// Runs work with the wait cursor shown. Used for layouts, which can block the page for a few seconds
 function showWaitCursor(work) {
   document.documentElement.classList.add("waiting");
-  // Later, so that the cursor is drawn first
+  // Delayed, so that the browser draws the cursor before work blocks it
   setTimeout(() => {
     try {
       work();
@@ -127,7 +127,7 @@ function refresh() {
     scene = JSON.parse(ui.scene());
     sceneStale = false;
     positionsStale = hoverStale = true;
-    // These have the last scene's numbers
+    // These hold indexes into the old scene
     hover = { text: "" };
     focusedRoom = null;
   }
@@ -141,7 +141,7 @@ function refresh() {
 function frame() {
   frameAsked = false;
   if (!shown) return;
-  // A slider moves several times a frame, and the map is laid out again for each value set
+  // A slider can fire several times per frame, and each set_option lays the map out again. Only apply the last value
   const changes = Object.entries(optionsToSet);
   optionsToSet = {};
   for (const [name, value] of changes) tracker.set_option(name, value);
@@ -170,7 +170,7 @@ setInterval(() => {
 
 function moveCamera(x, y, zoom) {
   cameras[shown] = { x, y, zoom };
-  dungeon.move_camera(x, y, zoom); // kept with the map
+  dungeon.move_camera(x, y, zoom); // saved with the map
   redraw();
 }
 
@@ -178,7 +178,7 @@ function fit() {
   moveCamera(...JSON.parse(ui.fit(canvas.clientWidth, canvas.clientHeight)));
 }
 
-// A link's curve, as drawing.py's Curve has it
+// Builds a Path2D from a drawing.py Curve
 function linkPath({ start, controls, end, arrow }) {
   const path = new Path2D();
   path.moveTo(...start);
@@ -188,7 +188,7 @@ function linkPath({ start, controls, end, arrow }) {
   return { path, arrow };
 }
 
-// The text, or as much of it as fits. In the context's font
+// Truncates text to fit width, measured in the context's current font
 function shorten(value, width) {
   if (context.measureText(value).width <= width) return value;
   while (value && context.measureText(`${value}…`).width > width) value = value.slice(0, -1);
@@ -220,7 +220,7 @@ const hatch = (() => {
   return context.createPattern(tile, "repeat");
 })();
 
-// What pushes blocks apart: see ReachItem in gui/qt/graph_page.py
+// Draws the repulsion shapes: see ReachItem in gui/qt/graph_page.py
 function drawPushes(zoom) {
   context.lineWidth = 1 / zoom;
   for (const { circle, boxes, reach, contact, fixed } of positions.pushes) {
@@ -247,7 +247,7 @@ function drawPushes(zoom) {
       context.fillStyle = fill;
       context.fill(whole);
     }
-    // The outline of them all together: each one's, but for what is inside another
+    // Stroke the outline of the boxes' union: each box's outline, clipped to exclude the other boxes
     context.strokeStyle = "#ffc85ae6";
     grown.forEach((box, at) => {
       context.save();
@@ -291,7 +291,7 @@ function drawPin(left, top) {
 }
 
 function drawRooms(readable) {
-  const half = scene.thumb / 2, scale = 512 / scene.thumb;
+  const half = scene.thumb / 2, scale = scene.supertile / scene.thumb; // room pictures are scene.supertile pixels wide
   scene.rooms.forEach((room, number) => {
     const [cx, cy] = positions.rooms[number];
     const image = room.compact || room.hidden ? null : picture(room.picture);
@@ -332,7 +332,7 @@ function drawRooms(readable) {
 
 function drawLinks() {
   const isStrong = (link) => focusedRoom !== null && !link.interior && (link.a === focusedRoom || link.b === focusedRoom);
-  // The strong ones last, over the others
+  // Strong links are drawn last, so they are on top
   for (const link of [...scene.links.filter((link) => !isStrong(link)), ...scene.links.filter(isStrong)]) {
     const { path, arrow } = link, strong = isStrong(link);
     const colour = focusedRoom === null || link.interior || strong ? link.colour : scene.fadedLink;
@@ -352,7 +352,7 @@ function drawLinks() {
   context.setLineDash([]);
 }
 
-// From the first door of a link being made to the mouse
+// A dashed line from the first door of a link in progress to the mouse
 function drawLinking() {
   if (!scene.linking || !mouse) return;
   const [cx, cy] = positions.rooms[scene.linking.room], [dx, dy] = scene.linking.from;
@@ -377,14 +377,14 @@ function drawSquare(x, y, size, fill, edge, width) {
 // A boss, or one of a kill room's enemies
 function drawPlate(plate, x, y) {
   drawSquare(x, y, plate.size, plate.fill, plate.edge, 1);
-  const image = plate.picture ? picture(plate.picture) : plate.boss && picture("icons/Skull.png");
+  const image = plate.picture && picture(plate.picture);
   if (image) {
     const scale = (plate.size - 1.5) / Math.max(image.naturalWidth, image.naturalHeight);
     const wide = image.naturalWidth * scale, tall = image.naturalHeight * scale;
     context.drawImage(image, x - wide / 2, y - tall / 2, wide, tall);
   }
-  // Not known
-  if (plate.picture === null && plate.boss) drawText("?", x + plate.size / 2 - 3, y - plate.size / 2 + 3.5, 7, "white", "center", 1.5);
+  // "?" for an unset boss goes on the skull's corner. For an unset enemy it is drawn instead of a picture
+  if (plate.unpicked) drawText("?", x + plate.size / 2 - 3, y - plate.size / 2 + 3.5, 7, "white", "center", 1.5);
   else if (plate.picture === null) drawText("?", x, y + 0.5, 7, "#111", "center");
 }
 
@@ -448,7 +448,7 @@ function drawIcons(readable) {
 }
 
 const playerHeads = {};
-// encoded: 16 by 16 pixels of red, green, blue and alpha, in base 64
+// encoded: 16x16 RGBA pixels, in base64
 function playerHead(encoded) {
   if (!playerHeads[encoded]) {
     const pixels = Uint8ClampedArray.from(atob(encoded), (byte) => byte.charCodeAt(0));
@@ -458,7 +458,7 @@ function playerHead(encoded) {
   return playerHeads[encoded];
 }
 
-// The player's head, or a cross until it has been read from the game
+// Draws the player's head sprite, or a cross if the scene has none
 function drawPlayer() {
   if (!positions.player) return;
   const [x, y] = positions.player;
@@ -502,14 +502,14 @@ function draw() {
 
 // ---------------------------------------------------------------- mouse
 
-// The place on the map at a point of the canvas
+// Converts a canvas point to map coordinates
 function worldPoint([left, top]) {
   const { x, y, zoom } = cameras[shown];
   return [(left - canvas.clientWidth / 2) / zoom + x, (top - canvas.clientHeight / 2) / zoom + y];
 }
 
-// What is at a point of the canvas, drawn on top there: its text, the number of the room it is on if it is on one, and
-// one of icon, door, plate, check or link if it is one of those. link is its number in the scene
+// The topmost thing at a canvas point: {text, room, and at most one of icon, door, plate, check and link}.
+// room and link are indexes into scene.rooms and scene.links
 function hitAt(point) {
   const [x, y] = worldPoint(point), { zoom } = cameras[shown];
   const icon = scene.icons.findLast((icon) => {
@@ -518,7 +518,7 @@ function hitAt(point) {
   });
   if (icon) return { icon, room: icon.room, text: icon.text };
 
-  // Doors and checks can be hit from a few pixels away, however far out the view is
+  // Doors and checks have a minimum hit radius in screen pixels, so they can be clicked when zoomed out
   let nearest = Infinity, doorHit = null;
   scene.rooms.forEach(({ doors }, number) => {
     const [cx, cy] = positions.rooms[number];
@@ -547,7 +547,7 @@ function hitAt(point) {
     return pieces.some(([left, top, right, bottom]) => x >= cx + left && x <= cx + right && y >= cy + top && y <= cy + bottom);
   });
   const room = roomNumber < 0 ? undefined : roomNumber;
-  // The paths are in map units, so the point is tested with no transform
+  // The paths and the point are both in map units, so test with the identity transform
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.setLineDash([]);
@@ -558,7 +558,7 @@ function hitAt(point) {
   return room === undefined ? { text: "" } : { room, text: scene.rooms[room].text };
 }
 
-// What hitAt found, as page.py's Page takes it
+// Serialises a hitAt result for page.py's Page._hit
 const found = (hit) => JSON.stringify({
   icon: hit.icon?.door, door: hit.door, link: hit.link, boss: hit.plate?.boss, enemy: hit.plate?.enemy, check: hit.check, room: hit.room,
 });
@@ -566,7 +566,7 @@ const found = (hit) => JSON.stringify({
 function updateHover() {
   hoverStale = false;
   hover = mouse ? hitAt(mouse) : { text: "" };
-  // A link leaves the focus where it was, so that it does not change on the way along one
+  // Hovering a link keeps the current focus, so the focus does not change as the mouse follows the link across rooms
   if (hover.link === undefined) focusedRoom = hover.room ?? null;
   $("hover").textContent = scene.linking ? `${scene.linking.text}   ${hover.text}` : hover.text;
   canvas.title = hover.tip ?? "";
@@ -582,18 +582,18 @@ function mouseMoved(point) {
 
 const ready = () => cameras[shown];
 
-// What a click does is decided in gui/Doors/mouse.py. Python is given what is under the mouse when a button goes down
+// gui/Doors/mouse.py decides what a click does. It gets the hit taken at pointerdown
 
 canvas.onpointerdown = (event) => {
   if (!ready() || press) return;
-  if (event.button === 1) event.preventDefault(); // no autoscroll
+  if (event.button === 1) event.preventDefault(); // prevent middle-click autoscroll
   mouseMoved([event.offsetX, event.offsetY]);
   if (event.button === 0 && event.ctrlKey) return ui.ctrl_click(found(hover));
   canvas.setPointerCapture(event.pointerId);
   ui.press(found(hover));
   press = { pointer: event.pointerId, button: event.button, at: [event.clientX, event.clientY], moved: false };
 };
-// Only the pointer that began a press is followed: a second finger does nothing. A mouse's buttons are all one pointer
+// Only the pointer that started the press is tracked, so a second finger is ignored. A mouse's buttons share one pointer
 const pressedBy = (event) => press?.pointer === event.pointerId;
 canvas.onpointermove = (event) => {
   if (!ready()) return;
@@ -606,7 +606,7 @@ canvas.onpointermove = (event) => {
   press.at = [event.clientX, event.clientY];
   if (!ui.drag(dx / camera.zoom, dy / camera.zoom)) moveCamera(camera.x - dx / camera.zoom, camera.y - dy / camera.zoom, camera.zoom);
 };
-// With two buttons down, the browser gives a pointerup only for the last let go. Whichever it is ends the press
+// With two buttons down, pointerup only fires when the last one is released. That ends the press, whichever button it is
 canvas.onpointerup = async (event) => {
   if (!pressedBy(event)) return;
   const clicked = !press.moved && event.button === press.button ? event.button : null;
@@ -625,7 +625,7 @@ canvas.onpointerleave = () => { if (ready() && !press) mouseMoved(null); };
 canvas.onwheel = (event) => {
   event.preventDefault();
   if (!ready()) return;
-  // The point under the mouse stays there
+  // Zoom about the point under the mouse
   const camera = cameras[shown], [x, y] = worldPoint([event.offsetX, event.offsetY]);
   const [least, most] = contents.zoom;
   const zoom = Math.min(Math.max(camera.zoom * Math.exp(-event.deltaY / 600), least), most), scale = camera.zoom / zoom;
@@ -669,7 +669,7 @@ $("save").onclick = saveFile;
 $("autosave").onclick = () => tracker?.set_autosave($("autosave").ariaChecked !== "true");
 addEventListener("keydown", (event) => {
   if (document.querySelector("dialog[open]")) return;
-  // A browser keeps Ctrl+N for itself
+  // No Ctrl+N: browsers reserve it
   const shortcut = event.ctrlKey && !event.shiftKey && !event.altKey && { o: openFile, s: saveFile }[event.key.toLowerCase()];
   if (shortcut) {
     event.preventDefault();
@@ -695,7 +695,7 @@ const actions = {
   tracking: (on) => tracker.set_tracking(on),
   device: (uri) => tracker.pick_device(uri),
 };
-// The Tracking panel's buttons are the tracker's
+// The Tracking panel's buttons call Tracker.press
 const trackingButtons = () => Object.fromEntries(contents.trackingButtons.map((name) => [name, () => tracker.press(name)]));
 
 function unpack(python, zip) {
@@ -703,10 +703,10 @@ function unpack(python, zip) {
   python.runPython("import shutil; shutil.unpack_archive('/tmp/python.zip', '/home/pyodide')");
 }
 
-// Python's memory once it has imported preload.py. Making it is most of the time it takes to start, so the browser keeps
-// it for the next visit, with what it was made from: a hash of python.zip, Pyodide's address, which has its version in it,
-// and the browser's version. When any of them has changed it is made again. null where the browser keeps nothing: making
-// it every visit would take longer than starting without it.
+// Returns a snapshot of Python's memory, taken after importing preload.py. Making one takes most of the startup time, so
+// it is kept in Cache Storage for the next visit. It is made again when the hash of python.zip, Pyodide's URL (which
+// contains its version) or the user agent changes. Returns null if Cache Storage is unavailable: making a snapshot on
+// every visit would be slower than starting without one.
 async function pythonMemory(zip) {
   let cache, madeFrom;
   try {
@@ -716,7 +716,7 @@ async function pythonMemory(zip) {
     const kept = await cache.match("python-memory");
     if (kept?.headers.get("Made-From") === madeFrom) {
       const memory = new Uint8Array(await kept.arrayBuffer());
-      // Pyodide loads one that is cut short without a check, and can then wait for ever
+      // Pyodide does not validate a snapshot, and can hang on a truncated one
       if (memory.length === Number(kept.headers.get("Size"))) return memory;
     }
   } catch (error) {
@@ -731,26 +731,27 @@ async function pythonMemory(zip) {
   return memory;
 }
 
-// Pyodide, with this as its memory. Pyodide 314 does not make room for it: it fails on more than a Pyodide starts with
+// Loads Pyodide from a snapshot. Pyodide 314 does not grow the WebAssembly memory to fit the snapshot, so a snapshot
+// larger than the initial memory fails to load
 async function loadMemory(memory) {
   async function createPyodideModule(options) {
     const { default: create } = await import($("pyodide").src.replace("pyodide.js", "pyodide.asm.mjs"));
     const module = await create(options);
-    module._malloc(memory.length); // never freed: the memory takes the place of everything there is
+    module._malloc(memory.length); // grows the memory. Never freed: the snapshot overwrites the whole heap
     return module;
   }
   return loadPyodide({ _loadSnapshot: memory, createPyodideModule });
 }
 
-// page.py, imported
+// Starts Python and returns the imported page module
 async function importPage() {
   const zip = await (await fetch(`python.zip?${build}`)).arrayBuffer();
   try {
     const memory = await pythonMemory(zip);
     if (memory) {
-      // Also when the memory has just been made: the Python it was made in has no use of the page
+      // A new Pyodide is loaded even if the snapshot was just made: the instance that made it cannot run the page
       const python = await loadMemory(memory);
-      unpack(python, zip); // the files are not part of the memory
+      unpack(python, zip); // the snapshot does not include the file system
       return python.pyimport("page");
     }
   } catch (error) {
@@ -763,12 +764,12 @@ async function importPage() {
   return python.pyimport("page");
 }
 
-// The build this page is: see build.py. None in an index.html from before builds had one, which is then out of date
+// This page's build ID: see build.py. Empty in an index.html from before build IDs existed, which outOfDate reloads
 const build = document.querySelector("meta[name=build]")?.content ?? "";
 
-// Whether this page is an older build than the latest. The browser can keep index.html for 10 minutes after a deploy, and
-// what it loads that the browser did not keep is the new build's. Loaded again, the page is the latest build. Once only:
-// a page that is still old after that is left to start
+// Whether a newer build has been deployed. The browser can serve a cached index.html for 10 minutes after a deploy, while
+// the files it has not cached come from the new build. The caller reloads to get the new index.html. Returns true at most
+// once per build, so a page that is still old after the reload starts anyway
 async function outOfDate() {
   try {
     const latest = (await (await fetch("build.txt", { cache: "no-store" })).text()).trim();
@@ -785,7 +786,7 @@ async function start() {
   const began = performance.now();
   const imported = importPage();
   if (await outOfDate()) {
-    imported.catch(() => {}); // given up on
+    imported.catch(() => {}); // abandoned: the page is about to reload
     return location.reload();
   }
   ui = (await imported).Page();

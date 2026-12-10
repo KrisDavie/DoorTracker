@@ -5,12 +5,12 @@ from PySide6.QtGui import QImage, QTransform
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from data.doors_sprite_data import REACHABLE
-from gui.Doors import mouse, pictures
+from data.doors_sprite_data import POT, REACHABLE
+from gui.Doors import mouse
 from gui.Doors.bosses import BOSSES
 from gui.Doors.kill_rooms import PICKS, PICTURES
 from gui.Doors.mouse import Hit
-from gui.Doors.rooms import DOORS, SUPERTILES
+from gui.Doors.rooms import DOORS, SUPERTILES, has_dead_rooms
 from gui.qt.graph_page import CountsItem, DoorsItem, IconItem, PlayerItem
 from support import grow, open_doors, positions
 
@@ -132,18 +132,17 @@ def test_clicking_an_annotation_clicks_the_door_under_it(window, app, monkeypatc
 
 def test_the_window_has_each_picture_at_the_size_it_draws_it(window):
     assets = window.assets
-    tile = next(tile for tile in SUPERTILES if pictures.has_dead_rooms(tile))
+    tile = next(tile for tile in SUPERTILES if has_dead_rooms(tile))
     assert assets.tile(tile, 512).width() == 512 and assets.tile(tile, 100, trimmed=True).width() == 128
-    # Trimmed, it is another picture
+    # The trimmed picture is different
     assert assets.tile(tile, 512).toImage() != assets.tile(tile, 512, trimmed=True).toImage()
     assert assets.thumbnail(tile, 100).width() == 100
-    for shown in (assets.icon("Bow"), assets.icon("Skull"), assets.icon(REACHABLE)):
+    for shown in (assets.icon("Bow"), assets.icon("Skull"), assets.icon(POT), assets.icon(REACHABLE)):
         assert shown is not None and (shown.width(), shown.height()) == (16, 16)
     assert assets.boss(BOSSES[0]).width() == 32
-    assert not assets.pot().isNull()
-    # A picture is as its file has it, what is see-through included
+    # A pixmap matches its source file, including transparency
     def pixels(image):
-        # As they are drawn: one that is wholly see-through has no colour
+        # Premultiplied, so that fully transparent pixels compare equal whatever their colour
         drawn = image.convertToFormat(QImage.Format.Format_ARGB32_Premultiplied)
         return [drawn.pixelColor(x, y).rgba() for y in range(drawn.height()) for x in range(drawn.width())]
 

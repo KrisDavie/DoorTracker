@@ -1,4 +1,4 @@
-"""Where a map's view goes: Fit to window, and Follow player. Both UIs use gui/Doors/view.py for these."""
+"""Fit to window and Follow player: gui/Doors/view.py, which both UIs use."""
 
 from gui.Doors import view
 from gui.Doors.graph_model import Player
@@ -23,7 +23,7 @@ def test_the_view_follows_the_player_into_a_room_that_is_not_in_it():
     dungeon.model.player = Player(node, 256, 256)
     assert dungeon.follow_player(800, 600) == (x, y, 1.0)
     assert dungeon.camera == (x, y, 1.0)
-    # Not again while the player stays in that room, wherever the view is moved to
+    # No second move while the player stays in that room, even after the view is moved away
     dungeon.move_camera(x + 2000, y, 1.0)
     assert dungeon.follow_player(800, 600) is None
 

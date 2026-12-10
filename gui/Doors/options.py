@@ -1,6 +1,4 @@
-"""The tracker's settings, and the Seed, View and Tracking panels that set them: what is in each panel, not how it is
-drawn. The desktop window and the web page both build their panels from this.
-"""
+"""The tracker's settings, and the contents of the Seed, View and Tracking panels. Both UIs build their panels from PANELS."""
 
 import math
 from dataclasses import dataclass
@@ -15,13 +13,13 @@ from gui.Doors.seed_settings import ENEMY_DROPS, ITEM_FUNCTIONALITY, MODES, POTT
 
 @dataclass(frozen=True)
 class Option:
-    """A setting's control. A tick box, unless it has choices or a slider's range."""
+    """The control for one setting: a dropdown if it has choices, a slider if it has slider, otherwise a checkbox."""
 
-    name: str  # the setting
+    name: str  # key in the settings dict
     label: str
     tip: str = ""
-    choices: tuple[tuple[str, str], ...] = ()  # (the setting's value, its label), for a dropdown
-    slider: tuple[int, int, int] | None = None  # (lowest step, highest step, steps per unit of the setting)
+    choices: tuple[tuple[str, str], ...] = ()  # (value, label) pairs
+    slider: tuple[int, int, int] | None = None  # (min, max, steps per unit). The slider's position is value * steps
 
 
 @dataclass(frozen=True)
@@ -33,17 +31,13 @@ class Buttons:
 
 @dataclass(frozen=True)
 class Dropdown:
-    """A labelled dropdown that does not just show a setting: the window fills it and listens to it."""
-
     name: str
     label: str
-    refresh: str = ""  # the name of a refresh button beside it, if it has one
+    refresh: str = ""  # if set, the dropdown gets a refresh button, which calls Tracker.press(refresh)
 
 
 @dataclass(frozen=True)
 class TickBox:
-    """A tick box that does not just show a setting: the window sets it and listens to it."""
-
     name: str
     label: str
 
@@ -51,7 +45,6 @@ class TickBox:
 Row = Option | Buttons | Dropdown | TickBox
 
 
-# What pushes blocks apart: each room's outline, or one circle around each block
 REPULSION = (("rooms", "Rooms"), ("circles", "Circles"))
 SHOW_REPULSION_TIP = (
     "Draw what pushes blocks apart. Two blocks push when the same kind of outline overlaps.\n"
@@ -59,7 +52,7 @@ SHOW_REPULSION_TIP = (
     "Dashed: the circles of Circles repulsion. They carry the slider's reach, and the rooms only push at close range.\n"
     "Hatched: a pinned block, which pushes but is not moved."
 )
-# Panel -> its columns, each a list of (heading, rows)
+# panel name -> its columns, each a list of (heading, rows)
 PANELS: dict[str, list[list[tuple[str, list[Row]]]]] = {
     "Seed": [
         [
@@ -138,7 +131,7 @@ PANELS: dict[str, list[list[tuple[str, list[Row]]]]] = {
         ]
     ],
 }
-# The Tracking panel's buttons, a dropdown's refresh button among them, which Tracker.press does
+# Names of the Tracking panel's buttons, including refresh buttons. Tracker.press handles each one
 TRACKING_BUTTONS = [
     name
     for _heading, rows in PANELS["Tracking"][0]
@@ -148,7 +141,7 @@ TRACKING_BUTTONS = [
 OPTIONS = {
     row.name: row for columns in PANELS.values() for column in columns for _heading, rows in column for row in rows if isinstance(row, Option)
 }
-# Settings that are attributes of the model: setting -> attribute
+# setting -> the GraphModel attribute it sets
 MODEL_OPTIONS = {
     "show_all_doors": "show_all_doors",
     "auto_join": "auto_join",
@@ -156,16 +149,16 @@ MODEL_OPTIONS = {
     "spacing": "spacing",
     "dead_end_pull": "leaf_pull",
 }
-# What a room counts down, by the save data's table of them -> the setting that says which of them are checks
+# kind of drop -> the setting that decides which drops of that kind are checks
 COUNTED = {"pot": "pottery_mode", "enemy": "enemy_drop_mode"}
 
-# What is kept between launches, and its value on a first launch. A saved setting not listed here is ignored
+# Every setting in the settings file, with its default. Other keys in the file are ignored
 DEFAULT_SETTINGS: dict[str, Any] = {
     "autosave": True,
-    "autosaves_kept": 20.0,  # see Tracker._keep_autosaves. A float, as each slider's setting is
+    "autosaves_kept": 20.0,  # slider settings are floats
     "tab": None,  # dungeon of the selected tab
     "window": None,  # QWidget.saveGeometry(), as hex
-    "show_items": True,  # the items panel is open; its tab changes this
+    "show_items": True,  # whether the items panel is open
     # The View panel
     "show_all_doors": False,
     "show_checks": True,
@@ -181,24 +174,21 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "dead_end_pull": 2.5,
     "repulsion": "rooms",
     "show_repulsion": False,
-    # The seed's settings, which the Seed panel shows. They are also kept with each map, which brings its own when
-    # it is opened: these are what the window starts with
+    # The Seed panel. A tracker file also saves these, and loading one overrides them
     **seed_settings.DEFAULTS,
     # The Tracking panel
-    "tracking": True,  # as the user last set it, not whether it is running
-    "device": None,  # the one the user last picked
+    "tracking": True,  # the checkbox, not whether auto-tracking is connected
+    "device": None,  # the device the user last picked
     "map_reveals": False,
     "compass_reveals": False,
-    # No control, and a saved value is not read: no seed moves where a hole lands (link_doors_prep in the
-    # randomizer's DoorShuffle.py)
+    # Always True: the randomizer never shuffles where a drop lands (link_doors_prep in its DoorShuffle.py).
+    # It has no control and is not loaded from the settings file
     "vanilla_drops": True,
 }
 UNREAD_SETTINGS = {"vanilla_drops"}
 
-# The light on the Tracking tab: auto-tracking is off, cannot reach SNI or the device, is waiting for a device, or is
-# reading one
+# Colours of the Tracking tab's indicator: tracking off, connection lost, waiting for a device, reading a device
 LIGHT_OFF, LIGHT_LOST, LIGHT_WAITING, LIGHT_READING = "#8c8c96", "#d04848", "#e0c040", "#40c060"
-# What the Help menu shows
 AI_DISCLOSURE = "<p>This tracker was written with Claude. Sorry about that.</p>"
 CREDITS = (
     "<p>Based on Muffins' Jank (Auto)Door Tracker.</p>"
@@ -214,29 +204,28 @@ CREDITS = (
 
 
 def in_range(option: Option, value: float) -> float:
-    """A slider's setting, brought into the slider's range and onto one of its steps."""
+    """Clamp a slider setting to the slider's range and round it to a step."""
     assert option.slider is not None
     low, high, steps = option.slider
     return min(max(round(value * steps), low), high) / steps
 
 
 def right_kind(name: str, value: Any) -> bool:
-    """Whether a value read from a file is one a setting can have."""
+    """Whether a value from the settings file is valid for a setting."""
     default = DEFAULT_SETTINGS[name]
     if isinstance(default, bool):
         return isinstance(value, bool)
     if isinstance(default, str):
-        # One of a dropdown's choices
         return value in [choice for choice, _label in OPTIONS[name].choices]
     if isinstance(default, float):
         # yaml also reads .nan and .inf as numbers
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    # A setting with no default is text, once it has a value
+    # A setting that defaults to None holds a string
     return value is None or isinstance(value, str)
 
 
 def parse_settings(text: str) -> dict[str, Any]:
-    """The settings a settings file holds. Raises if it is not one, or a value is of the wrong kind."""
+    """Parse a settings file. Raises if it is not a mapping or a value is invalid."""
     saved = yaml.safe_load(text)
     if not isinstance(saved, dict):
         raise ValueError("not a list of settings")

@@ -1,5 +1,5 @@
-"""The items panel: which items are in it and where, the pictures that show what is held, and what a click changes. How
-it is drawn is up to the desktop window (gui/qt/items_panel.py) and the web page (web/items.js).
+"""The contents of the items panel: its slots and their positions, the picture for each state, and what a click changes.
+Drawn by gui/qt/items_panel.py and web/items.js.
 """
 
 from dataclasses import dataclass
@@ -8,10 +8,10 @@ from pathlib import Path
 from gui.Doors.logic import BOTTLES, MAGIC_BARS, OPEN_FLOODGATE, SHINING_LIGHT, ZELDA_DELIVERED
 from gui.Doors.randomizer import FOLDER
 
-PICTURES = FOLDER / "data" / "itemgfx"  # the randomizer's own, 32 pixels high
-# The tracker's own pictures, for what the randomizer has none of: name -> file. From CodeTracker (data/attic/LICENSE)
+PICTURES = FOLDER / "data" / "itemgfx"  # the randomizer's item pictures, 32 pixels high
+# Pictures the randomizer does not have: name -> file. From CodeTracker (data/attic/LICENSE)
 OWN_PICTURES = {name: Path(__file__).parent.parent.parent / "data" / "attic" / f"{name}.png" for name in ("attic", "attic-opened")}
-# item -> its picture's name, where that is not the item's
+# item -> picture name, where they differ
 PICTURE_NAMES = {
     "Blue Boomerang": "Boomerang",
     "Bombs": "Bomb",
@@ -33,22 +33,20 @@ SMALL_KEY_PICTURE, BIG_KEY_PICTURE, HEART_PICTURE = "Small Key", "Big Key", "Hea
 
 @dataclass(frozen=True)
 class Slot:
-    """One place in the grid, and the items that can be in it."""
+    """One cell of the panel, and the items it can show."""
 
     items: tuple[str, ...]
-    together: bool = False  # the items share it; otherwise each takes the place of the one before
-    start: str | None = None  # picture of what the player has in it from the start
-    empty: str | None = None  # picture greyed out while none of its items is held, where that is not its first item's
-    counted: bool = False  # each item is one more of the same thing, up to four: how many are held is put on it
+    together: bool = False  # the two items are independent and can both be held. Otherwise each item upgrades the one before
+    start: str | None = None  # picture shown, lit, when none of the items is held: what the player starts with
+    empty: str | None = None  # picture shown, greyed out, when none of the items is held. Defaults to the first item's
+    counted: bool = False  # the items are copies of one item (bottles): the number held is drawn on the picture
 
 
 @dataclass(frozen=True)
 class SlotContents:
-    """What a slot shows."""
-
-    pictures: list[str]  # names: one, or two for a slot with both of the items that share it
+    pictures: list[str]  # picture names: two if both items of a together slot are held, otherwise one
     lit: bool  # False: greyed out
-    count: int  # the number to put on the picture; 0 for none
+    count: int  # number drawn on the picture. 0 for no number
     tip: str
 
 
@@ -56,7 +54,7 @@ def one(item: str) -> Slot:
     return Slot((item,))
 
 
-# The grid of items in the game's menu, and what the menu shows apart from it: abilities and equipment
+# MENU is the item grid of the game's menu. ABILITIES, UPGRADES and EQUIPMENT are the menu's other sections
 MENU = [
     [one("Bow"), Slot(("Blue Boomerang", "Red Boomerang"), together=True), one("Hookshot"), one("Bombs"), Slot(("Mushroom", "Magic Powder"), together=True)],
     [one("Fire Rod"), one("Ice Rod"), one("Bombos"), one("Ether"), one("Quake")],
@@ -71,18 +69,18 @@ EQUIPMENT = [
     Slot(("Blue Mail", "Red Mail"), start="Green Mail"),
 ]
 SLOTS = [slot for row in (*MENU, ABILITIES, EQUIPMENT, UPGRADES) for slot in row]
-# Not items: what has been done, under the upgrades
+# Events, not items. Shown under the upgrades
 DONE = [one(OPEN_FLOODGATE), Slot((SHINING_LIGHT,), empty="attic"), one(ZELDA_DELIVERED)]
-# Every slot and its (row, column) in the panel's grid. To the right of the menu's own are a column of abilities, one
-# of equipment, and one of upgrades and what has been done
+# (slot, (row, column)) for every slot. MENU is on the left, followed by one column each for ABILITIES, EQUIPMENT, and
+# UPGRADES with DONE
 PLACES = [
     *((slot, (row, column)) for row, slots in enumerate(MENU) for column, slot in enumerate(slots)),
     *((slot, (row, len(MENU[0]) + place)) for place, slots in enumerate((ABILITIES, EQUIPMENT, [*UPGRADES, *DONE])) for row, slot in enumerate(slots)),
 ]
-HEARTS_PLACE = (len(EQUIPMENT), len(MENU[0]) + 1)  # under the equipment: how many hearts
-# A counted slot's items are one item, however many of it
-ITEMS = [item for slot in SLOTS for item in (*([slot.start] if slot.start else []), *(slot.items[:1] if slot.counted else slot.items))]
-# The tracker's name for a dungeon -> what the keys strip calls it, in the order of the tabs
+HEARTS_PLACE = (len(EQUIPMENT), len(MENU[0]) + 1)  # the heart count's cell, under the equipment
+# The items in SLOTS. A counted slot's items share one picture, so only its first item is listed
+ITEMS =[item for slot in SLOTS for item in (*([slot.start] if slot.start else []), *(slot.items[:1] if slot.counted else slot.items))]
+# dungeon -> its label in the keys row, in tab order
 SHORT_NAMES = {
     "Hyrule_Castle": "HC",
     "Eastern_Palace": "EP",
@@ -101,18 +99,18 @@ SHORT_NAMES = {
 
 
 def picture_file(name: str) -> Path:
-    """The file of a picture: one of the tracker's own, or else one of the randomizer's item pictures."""
+    """The file for a picture name: one of OWN_PICTURES, otherwise a randomizer item picture."""
     return OWN_PICTURES.get(name) or PICTURES / f"{name}.gif"
 
 
 def is_shown(slot: Slot, mode: str) -> bool:
-    """Whether the panel has a slot in a seed of this mode. Only a standard seed has Zelda to deliver."""
+    """Whether the panel shows a slot in this mode. The Zelda slot is only shown in standard mode."""
     return mode == "standard" or ZELDA_DELIVERED not in slot.items
 
 
 def slot_contents(slot: Slot, held: frozenset[str]) -> SlotContents:
-    """What a slot shows for the items held: the last of its items that is held, or both of two that share it. With
-    none held, the picture the slot starts with, or its empty picture, or else its first item's."""
+    """What a slot shows, given the items held: the highest held item, or every held item of a together slot.
+    With none held: slot.start, else slot.empty, else the first item's picture."""
     held_items = [item for item in slot.items if item in held]
     shown = held_items if slot.together else held_items[-1:]
     return SlotContents(
@@ -124,16 +122,16 @@ def slot_contents(slot: Slot, held: frozenset[str]) -> SlotContents:
 
 
 def states(slot: Slot) -> list[frozenset[str]]:
-    """What can be held of a slot's items, in the order that clicking goes through."""
+    """The sets of a slot's items that can be held, in the order clicks cycle through them."""
     if slot.together:
         first, second = slot.items
         return [frozenset(), frozenset({first}), frozenset({second}), frozenset({first, second})]
-    # A better sword is held along with the lesser ones, as the game's own count has it
+    # Holding an upgrade includes the items before it. logic.items_held reports them the same way
     return [frozenset(slot.items[:count]) for count in range(len(slot.items) + 1)]
 
 
 def clicked(slot: Slot, held: frozenset[str], step: int) -> frozenset[str]:
-    """What is held after a click on a slot (step 1) or a right click (step -1)."""
+    """The items held after a click (step 1) or a right click (step -1) on a slot."""
     choices = states(slot)
     held_in_slot = held & frozenset(slot.items)
     now = choices.index(held_in_slot) if held_in_slot in choices else 0

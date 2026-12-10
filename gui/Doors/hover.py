@@ -1,4 +1,4 @@
-"""The text shown for what the mouse is over on a map. The desktop window and the web page both show it above the map."""
+"""The hover text for what is under the mouse on a map. Both UIs show it above the map."""
 
 from collections import Counter
 
@@ -20,7 +20,7 @@ def edge_text(model: GraphModel, edge: Edge) -> str:
     text = f"{way[0]}  →  {way[1]}" if way else f"{edge.a}  ↔  {edge.b}"
     if edge.link is None and model.rooms.node(edge.a) != model.rooms.node(edge.b):
         if edge.kind in (EdgeKind.WARP, EdgeKind.HOLE):
-            # The far end is a port, not a door: name the room it lands in
+            # edge.b is a port, not a door, so show the destination room's title
             text = f"{edge.a}  →  {model.rooms.title(model.rooms.node(edge.b))}"
         if edge.kind is EdgeKind.WARP:
             text += "   (warp)"
@@ -46,16 +46,16 @@ def enemy_text(enemy: EnemySpot) -> str:
 
 
 def count_text(count: Count) -> str:
-    """What a count is counting, by name."""
+    """The names of the drops counted. A repeated name is listed once, with how many."""
     named = Counter(drop.what for drop in count.drops)
     return ", ".join(name if number == 1 else f"{number} {name}" for name, number in named.items())
 
 
 def icon_text(model: GraphModel, door: str) -> str:
-    """door: the one the icon is on."""
+    """door: the door the icon is on."""
     return f"{door}: {model.special_doors.get(door, '')}"
 
 
 def linking_text(door: str) -> str:
-    """Shown before the rest while a link is being made. door: the first door of it."""
+    """Shown in front of the hover text while a link is in progress. door: the link's first door."""
     return f"Linking {door} — click another door (Esc to cancel)"

@@ -130,7 +130,7 @@ RETRY_SECONDS = 2
 
 
 class TrackerMap(Protocol):
-    """What auto-tracking needs from a dungeon's map: gui/Doors/tracker.py's DungeonMap."""
+    """The part of gui/Doors/tracker.py's DungeonMap that auto-tracking uses."""
 
     @property
     def tiles(self) -> Container[tuple[int, int]]: ...
@@ -151,22 +151,22 @@ class TrackerMap(Protocol):
 
 
 class TrackerUI(Protocol):
-    """What auto-tracking needs from the rest of the tracker: gui/Doors/tracker.py's Tracker."""
+    """The part of gui/Doors/tracker.py's Tracker that auto-tracking uses."""
 
     device: str | None  # the one last read from, which is picked again if SNI still lists it
-    devices_wanted: bool  # set_devices is to be called with SNI's list as it is now
+    devices_wanted: bool  # set to request a new device listing, which is passed to set_devices
     connected: bool  # reading from a device through SNI
     lost: bool  # the last try to reach SNI or the device failed, and SNI has not answered since
 
     @property
-    def seed_map_wanted(self) -> bool: ...  # there is a use for seed_map_read
+    def seed_map_wanted(self) -> bool: ...  # if True, read the seed's layout from the ROM and call seed_map_read
 
     @property
     def maps(self) -> Mapping[str, TrackerMap]: ...  # by dungeon name
 
     def set_status(self, text: str) -> None: ...
 
-    def set_devices(self, uris: list[str]) -> None: ...  # what SNI lists
+    def set_devices(self, uris: list[str]) -> None: ...  # the device URIs SNI lists
 
     def race_rom_warning(self) -> None: ...
 

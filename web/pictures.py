@@ -1,8 +1,8 @@
-"""Where the page's pictures are. build.py writes them there, and page.py tells page.js to load them."""
+"""The paths of the page's pictures. build.py writes the files, and page.py sends the paths to page.js."""
 
 
 def icon_path(name: str) -> str:
-    """An icon that can be put on a door. Two items have a slash in their names."""
+    """An icon's file. "/" is replaced because two item names contain it."""
     return f"icons/{name.replace('/', ' of ')}.png"
 
 

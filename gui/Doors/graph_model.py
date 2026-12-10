@@ -737,7 +737,7 @@ class GraphModel:
         self.edited = True
         self.door_links = [Link(x["door"], x["linked_door"]) for x in data.get("door_links", [])]
         joins_saved = "joined_links" in data or "stacked_links" in data
-        # joined_links holds positions in door_links. Older files call it stacked_links
+        # joined_links holds indexes into door_links. Older files call it stacked_links
         self._join_rank = {}
         for rank, n in enumerate(data.get("joined_links", data.get("stacked_links")) or []):
             if 0 <= n < len(self.door_links):
@@ -1283,7 +1283,7 @@ class GraphModel:
         )
 
     def _join_order(self) -> list[Link]:
-        """Links in the order they get to join: by rank, then those with none, oldest first."""
+        """door_links sorted by _join_rank. Links with no rank come last, in door_links order."""
         return sorted(self.door_links, key=lambda link: self._join_rank.get(link, math.inf))
 
     def _compute_blocks(self, order: list[Link]) -> Blocks:

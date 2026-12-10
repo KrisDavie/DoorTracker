@@ -1,4 +1,4 @@
-"""Helpers for building maps in tests, and a tracker with no window. Maps are built from the door tables, not from
+"""Helpers for building maps in tests, and a Tracker with a fake UI. Maps are built from the door tables, not from
 tracker files."""
 
 import argparse
@@ -28,18 +28,18 @@ VANILLA = [*default_door_connections, *spiral_staircases, *straight_staircases, 
 
 
 class FakeUI:
-    """A tracker's UI that shows nothing. Questions get the answers given, in order, and the pickers and menus the
-    picks given."""
+    """A UI that shows nothing. ask returns the given answers in order. The pickers and the menu return the given
+    picks in order."""
 
     tracker: Tracker
 
     def __init__(self, *answers, picks=()):
         self.answers = list(answers)
-        self.asked = []  # titles of the questions
-        self.warnings = []  # titles
-        self.save_delay = None  # seconds until the save that is waiting
+        self.asked = []  # titles passed to ask
+        self.warnings = []  # titles passed to warn
+        self.save_delay = None  # the delay of the pending save_after call, or None
         self.picks = list(picks)
-        self.offered = []  # what was picked from: the picker's name, or the menu's entries
+        self.offered = []  # for each pick: the picker's name, or the menu's entries
 
     async def ask(self, title, text, *answers, warning=False):
         self.asked.append(title)
@@ -97,7 +97,7 @@ class FakeUI:
 
 
 class MemoryStorage(dict):
-    """A tracker's storage: name -> text."""
+    """An in-memory Storage: name -> text."""
 
     def exists(self, name):
         return name in self

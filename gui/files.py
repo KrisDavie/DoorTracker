@@ -17,7 +17,7 @@ def write_text(path: Path, text: str) -> None:
 
 
 class FileStorage:
-    """A folder of text files: the Storage of gui/Doors/tracker.py that the desktop window uses."""
+    """A folder of text files. Implements gui/Doors/tracker.py's Storage for the desktop."""
 
     def __init__(self, folder: Path):
         self.folder = folder

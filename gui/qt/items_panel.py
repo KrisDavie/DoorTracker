@@ -1,5 +1,5 @@
-"""The items panel: the game's item menu with what the player holds lit, and each dungeon's keys. It floats over a
-corner of the map, and its tab hides it. What is in it is in gui/Doors/items.py."""
+"""The desktop items panel: the game's item menu with the held items lit, and each dungeon's keys. It floats over a
+corner of the map, and its tab opens and closes it. gui/Doors/items.py defines its contents."""
 
 from collections.abc import Callable, Sequence
 from functools import cache, partial
@@ -67,7 +67,7 @@ def greyed(lit: QPixmap) -> QPixmap:
 
 
 def slot_picture(slot: Slot, held: frozenset[str], screen_ratio: float = 1.0) -> QPixmap:
-    """What a slot shows for the items held.
+    """A slot's cell, given the items held.
 
     screen_ratio: the screen's device pixels per logical pixel; see picture().
     """
@@ -88,8 +88,8 @@ def make_empty_cell(pixel_ratio: float = 1.0) -> QPixmap:
 
 
 def draw_two_picture_cell(names: list[str]) -> QPixmap:
-    """A cell with two pictures in opposite corners, each at half size, which is the size the game draws them. Only
-    the randomizer's pictures are drawn this way, so the cell's device pixel ratio is 1."""
+    """A cell with two half-size pictures, in the top left and bottom right corners. Half size is the size the game
+    draws them at. Only randomizer pictures are drawn this way, so the cell's device pixel ratio is 1."""
     cell = make_empty_cell()
     painter = QPainter(cell)
     for name, offset in zip(names, (0, CELL // 2)):
@@ -101,10 +101,10 @@ def draw_two_picture_cell(names: list[str]) -> QPixmap:
 
 
 def draw_single_picture_cell(name: str, count: int, screen_ratio: float) -> QPixmap:
-    """A cell with one picture, centred, and a count drawn on it unless that is 0.
+    """A cell with one centred picture, and count drawn on it unless count is 0.
 
-    The cell has the picture's device pixel ratio: 1 for the randomizer's pictures, which the label then scales for
-    the screen, and the screen's for the tracker's own.
+    The cell has the picture's device pixel ratio: 1 for a randomizer picture, which the label scales for the screen,
+    and screen_ratio for one of OWN_PICTURES.
     """
     pixmap = picture(name, screen_ratio)
     cell = make_empty_cell(pixmap.devicePixelRatio())
@@ -160,7 +160,7 @@ class Cell(QLabel):
     """A picture or a number that a click or a right click adjusts."""
 
     def __init__(self, pressed: Callable[[int], None]):
-        """pressed(step): this was clicked (step 1) or right clicked (step -1)."""
+        """pressed(step): called with 1 for a click and -1 for a right click."""
         super().__init__()
         self.pressed = pressed
 
@@ -224,8 +224,8 @@ class Body(QWidget):
 
 class ItemsPanel(QWidget):
     def __init__(self, parent: QWidget, tracker: Tracker, toggled: Callable[[bool], None]):
-        """tracker: the items and small keys in its progress are shown, and a click changes them.
-        toggled(open): the tab was clicked, to open the panel or to close it.
+        """tracker: the panel shows the items and small keys in its progress, and clicks change them.
+        toggled(open): called when the tab is clicked.
         """
         super().__init__(parent)
         column = QVBoxLayout(self)
@@ -295,7 +295,7 @@ class ItemsPanel(QWidget):
     mouseReleaseEvent = mouseDoubleClickEvent = mousePressEvent
 
     def show_mode(self, mode: str) -> None:
-        """Show the slots that a seed of this mode has."""
+        """Show or hide each slot for this mode; see items.is_shown."""
         for slot, label in self.slots:
             label.setVisible(is_shown(slot, mode))
 

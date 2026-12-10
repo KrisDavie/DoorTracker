@@ -1,4 +1,4 @@
-"""web/page.py, outside a browser: the js and pyodide modules it imports are stood in for here."""
+"""Tests web/page.py outside a browser, with fake js and pyodide modules."""
 
 import asyncio
 import importlib
@@ -22,7 +22,7 @@ class JsException(Exception):
 
 
 class JsPage:
-    """page.js's functions for page.py. Each call is kept, and the pickers and the menu return the picks given."""
+    """A fake of the functions page.js exposes to page.py. Records each call. The menu returns the given picks."""
 
     def __init__(self):
         self.calls = []  # (name, arguments)
@@ -66,16 +66,16 @@ class LocalStorage(dict):
 
 @pytest.fixture
 def browser(monkeypatch):
-    """The js module page.py will import."""
+    """Installs fake js and pyodide modules. Yields the fake js."""
     canvas = types.SimpleNamespace(clientWidth=800, clientHeight=600)
     document = types.SimpleNamespace(getElementById=lambda name: canvas)
-    # Anything with the attributes can be imported from as a module
+    # "from js import page" works for any object in sys.modules that has the attribute
     js = types.SimpleNamespace(page=JsPage(), localStorage=LocalStorage(), document=document)
     ffi = types.SimpleNamespace(JsException=JsException)
     for name, module in {"js": js, "pyodide": types.SimpleNamespace(ffi=ffi), "pyodide.ffi": ffi}.items():
         monkeypatch.setitem(sys.modules, name, module)
     monkeypatch.syspath_prepend(str(WEB))
-    # Imported anew for each test, with that test's js. pictures is web/pictures.py
+    # Make each test import page again, so that it binds to this test's js. pictures is web/pictures.py
     for name in ("page", "pictures"):
         monkeypatch.delitem(sys.modules, name, raising=False)
     yield js
@@ -94,9 +94,9 @@ def test_what_the_page_is_given_to_draw_is_whole(page):
     contents, scene, positions = json.loads(page.contents()), json.loads(page.scene()), json.loads(page.positions())
     assert TAB in contents["dungeons"] and json.loads(page.held())["slots"]
     assert scene["rooms"] and len(positions["rooms"]) == len(scene["rooms"])
-    # Each link has where it is drawn
+    # positions has a path for every link
     assert scene["links"] and len(positions["links"]) == len(scene["links"])
-    # Every picture is one web/build.py writes
+    # Every picture is in a folder that web/build.py writes
     folders = {"rooms", "icons", "items", "bosses", "enemies"}
     pictures = [room["picture"] for room in scene["rooms"]] + [choice["picture"] for choice in contents["bosses"]]
     assert {picture.split("/")[0] for picture in pictures} <= folders
@@ -110,13 +110,13 @@ def test_a_click_goes_to_what_page_js_found_under_the_mouse(page, browser):
     asyncio.run(page.release(0, 0.0, 0.0))
     assert page.map.selected_door == door
 
-    # A right click on the room opens its menu, and does what is picked from it
+    # A right click on a room opens its menu and performs the pick
     browser.page.picks = [mouse.PIN]
     page.press(json.dumps({"room": 0}))
     assert asyncio.run(page.release(2, 0.0, 0.0)) is None
     (menu,) = [entries for name, entries in browser.page.calls if name == "showMenu"]
     assert mouse.PIN in menu and node in page.model.fixed
-    # Fit to window is the page's own to do
+    # FIT is returned for page.js to perform
     browser.page.picks = [mouse.FIT]
     page.press(json.dumps({}))
     assert asyncio.run(page.release(2, 0.0, 0.0)) == mouse.FIT
