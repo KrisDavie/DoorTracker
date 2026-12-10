@@ -77,6 +77,7 @@ class PlaybackOver(grpc.aio.AioRpcError):
 def play(tracker, monkeypatch, steps, collected=(), equipment=None, rom=None, during_check_read=None, sprite=None, drop_checks=(), outside_first=True, before_reading=None):
     """Run the real tracking loop on the readings. Returns the map's state before each labelled reading, and at the end.
 
+    steps: a list of (label or None, reading). A reading is what reading() returns.
     outside_first: add a first reading with the player outside the dungeon, so that the first room counts as entered.
         Without it the session starts with the player already inside.
     collected: (table, room, mask) flags set in the game's tables of collected checks.

@@ -71,13 +71,13 @@ class MainWindow(QMainWindow):
     def __init__(self, args: argparse.Namespace, storage: Storage):
         super().__init__()
         self.setWindowTitle(TITLE)
-        self.loop: asyncio.AbstractEventLoop | None = None  # created on first use
-        self._pump: QTimer | None = None  # see start_task
+        self.loop: asyncio.AbstractEventLoop | None = None  # created by _asyncio_loop on first use
+        self._pump: QTimer | None = None  # the timer that runs the asyncio loop: see start_task
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.timeout.connect(self._autosave_due)
-        self._player_heads: dict[bytes, QPixmap] = {}  # see player_head
-        self.pages: dict[str, GraphPage] = {}  # by dungeon, in tab order
+        self._player_heads: dict[bytes, QPixmap] = {}  # sprite bytes -> pixmap. A cache for player_head
+        self.pages: dict[str, GraphPage] = {}  # dungeon name -> its page, in tab order
         self.tracker = Tracker(self, storage, args)
         settings = self.tracker.settings
         geometry = None if args.size else settings["window"]
@@ -105,7 +105,7 @@ class MainWindow(QMainWindow):
             settings,
             self._set_option,
             {
-                # fit and relayout are the View panel's buttons. The Tracking panel's buttons go to Tracker.press
+                # fit and relayout are the View panel's buttons. The Tracking panel's buttons call Tracker.press
                 "fit": self._fit,
                 "relayout": self._relayout,
                 **{name: functools.partial(self._press, name) for name in TRACKING_BUTTONS},
@@ -145,7 +145,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction("Save Tracker Data", self.save_file).setShortcut(QKeySequence.StandardKey.Save)
         self.autosave_action = QAction("Autosave", self, checkable=True)
         self.autosave_action.setChecked(self.tracker.autosave_on)
-        # triggered, not toggled: setChecked does not emit it
+        # triggered is only emitted for a click. toggled would also be emitted by setChecked in autosave_changed
         self.autosave_action.triggered.connect(self._set_autosave)
         file_menu.addAction(self.autosave_action)
         file_menu.addSeparator()
@@ -159,7 +159,7 @@ class MainWindow(QMainWindow):
         status_row = QWidget()
         row = QHBoxLayout(status_row)
         row.setContentsMargins(6, 3, 6, 3)
-        self.status = QLabel("")  # hover text
+        self.status = QLabel("")  # shows the hover text
         self.status.setMinimumWidth(50)
         row.addWidget(self.status, 1)
         # Frames drawn by the current tab in the last second, and the last frame's duration
@@ -171,7 +171,8 @@ class MainWindow(QMainWindow):
 
     # ----------------------------------------------- menu and panel handlers
 
-    # Signals are connected to methods, never lambdas: a lambda that captures the window keeps it alive after it closes
+    # The menu and panel signals are connected to the methods below, not to lambdas: a lambda that captures the window
+    # keeps it alive after it closes
 
     def new_map(self) -> None:
         self.run(self.tracker.new_map())
@@ -187,7 +188,7 @@ class MainWindow(QMainWindow):
             with open(file, mode="r") as fh:
                 text = fh.read()
         except UnicodeDecodeError:
-            text = ""  # not a text file. open_text rejects empty text
+            text = ""  # not a text file. For empty text, open_text shows its "File not opened" warning
         return self.run(self.tracker.open_text(text, file))
 
     def save_file(self) -> None:
@@ -247,7 +248,8 @@ class MainWindow(QMainWindow):
     # --------------------------------------------------------------------- dialogs
 
     async def ask(self, title: str, text: str, *answers: str, warning: bool = False) -> str:
-        """Blocks until the dialog is closed. The auto-tracker does not run meanwhile."""
+        """QMessageBox.exec blocks until the dialog is closed, so this coroutine never suspends. The auto-tracking task
+        does not run while the dialog is open."""
         box = QMessageBox(QMessageBox.Icon.Warning if warning else QMessageBox.Icon.Question, title, text, parent=self)
         buttons = {box.addButton(answer, QMessageBox.ButtonRole.ActionRole): answer for answer in answers}
         last = list(buttons)[-1]
@@ -261,7 +263,7 @@ class MainWindow(QMainWindow):
     def warn(self, title: str, text: str) -> None:
         QMessageBox.warning(self, title, text)
 
-    # The pickers and the menu block like ask
+    # Like ask, the pickers and the menu block until they are closed
 
     async def pick_icon(self, dungeon: DungeonMap) -> str | None:
         dialog = IconPicker(self, self.assets, dungeon.model.tab_world, dungeon.entrances_taken())
@@ -290,7 +292,7 @@ class MainWindow(QMainWindow):
 
     def option_changed(self, name: str) -> None:
         value = self.tracker.settings[name]
-        # Update the control, in case the change did not come from it
+        # Update the setting's control. The change may have come from a tracker file or the game, not from the control
         if name in OPTIONS:
             self.panels.show_value(name, value)
             self.panels.controls[name].setEnabled(self.tracker.can_set(name))
@@ -303,7 +305,6 @@ class MainWindow(QMainWindow):
         self.autosave_action.setChecked(self.tracker.autosave_on)
 
     def tracking_changed(self) -> None:
-        # The device list and its refresh button are only enabled while auto-tracking is on
         on = self.tracker.tracking
         self.tracking_box.setChecked(on)
         self.device_list.setEnabled(on and self.device_list.count() > 0)
@@ -341,7 +342,7 @@ class MainWindow(QMainWindow):
             page.scene.update()
 
     def player_head(self) -> QPixmap | None:
-        """The player's head sprite. None if no sprite was read: the player is then drawn as a cross."""
+        """The player's head sprite as a pixmap. None if tracker.player_head is None. The player is then drawn as a cross."""
         head = self.tracker.player_head
         if head is None:
             return None
@@ -367,8 +368,8 @@ class MainWindow(QMainWindow):
         return self.loop
 
     def run(self, decision: Coroutine[Any, Any, Result]) -> Result:
-        """Run a tracker coroutine to completion. These coroutines only await dialogs, which block, so this does not
-        wait on anything else."""
+        """Run a Tracker coroutine and return its result. The coroutine only awaits this window's dialogs, which block
+        instead of suspending, so run_until_complete returns as soon as the coroutine does."""
         return self._asyncio_loop().run_until_complete(decision)
 
     def start_task(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:

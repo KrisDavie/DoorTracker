@@ -2,22 +2,24 @@
 
 const canvas = $("map"), context = canvas.getContext("2d");
 let ui; // page.py's Page
-let tracker; // its Tracker
+let tracker; // ui.tracker
 let dungeon; // the DungeonMap shown
 let contents; // the result of page.py's contents()
 let settings = {}; // a copy of tracker.settings
 let scene = { rooms: [], icons: [], links: [] };
 let positions = { rooms: [], player: null, pushes: [], links: [] };
-const cameras = {}; // dungeon name -> {x, y, zoom}. (x, y) is the map point at the centre of the view
+const cameras = {}; // dungeon name -> {x, y, zoom}. (x, y) is the centre of the view, in world coordinates
 let shown = null; // name of the dungeon shown
 let sceneStale = false, positionsStale = false, heldStale = true, hoverStale = false, frameAsked = false;
 let optionsToSet = {}; // settings changed in the panels since the last frame
 let frameTimes = [], drawMs = 0;
-let mouse = null; // mouse position relative to the canvas, or null when it is not over the map
+let mouse = null; // [x, y] of the mouse in CSS pixels from the canvas's top left corner. null when it is not over the canvas
 let hover = { text: "" }; // the result of hitAt(mouse)
-let focusedRoom = null; // index of the room under the mouse. Links that do not touch it are faded
-let press = null; // the button held down: {pointer, button, at, moved}
-let menuAt = [0, 0]; // position of the last click, where a context menu opens
+let focusedRoom = null; // index of the room last hovered: see updateHover. Links that do not touch it are faded
+// The button held down on the canvas, or null: {pointer, button, at, moved}. pointer is its pointerId. at is the
+// [clientX, clientY] the next drag step is measured from. moved is true once the press has become a drag
+let press = null;
+let menuAt = [0, 0]; // clientX and clientY of the last pointerup. showMenu opens the context menu there
 
 // ---------------------------------------------------------------- called by page.py
 
@@ -37,7 +39,7 @@ globalThis.page = {
   heldChanged() { heldStale = true; page.mapChanged(); },
   ask(title, text, answers, isWarning) { return askQuestion(title, text, JSON.parse(answers), { isHtml: isWarning, isWarning }); },
   warn(title, text) { askQuestion(title, text, ["OK"]); },
-  // The pickers and the menu return what was picked, or null
+  // The pickers and the menu return a promise of the value picked, or of null if nothing was picked
   pickBoss() { return pickPicture("Boss", [{ groups: [inRows(contents.bosses, 5)] }], 72); },
   pickEnemy() { return pickPicture("Enemy", [{ groups: [inRows(contents.enemies, 10)] }], 48); },
   pickIcon(waysIn) { return pickPicture("Annotate door", [{ groups: [contents.icons, JSON.parse(waysIn)] }], 40); },
@@ -127,7 +129,7 @@ function refresh() {
     scene = JSON.parse(ui.scene());
     sceneStale = false;
     positionsStale = hoverStale = true;
-    // These hold indexes into the old scene
+    // hover and focusedRoom hold indexes into the old scene, so reset them. frame() computes them again
     hover = { text: "" };
     focusedRoom = null;
   }
@@ -170,7 +172,7 @@ setInterval(() => {
 
 function moveCamera(x, y, zoom) {
   cameras[shown] = { x, y, zoom };
-  dungeon.move_camera(x, y, zoom); // saved with the map
+  dungeon.move_camera(x, y, zoom); // the DungeonMap saves the camera with the map
   redraw();
 }
 
@@ -291,7 +293,8 @@ function drawPin(left, top) {
 }
 
 function drawRooms(readable) {
-  const half = scene.thumb / 2, scale = scene.supertile / scene.thumb; // room pictures are scene.supertile pixels wide
+  // scale converts world units to pixels of a room's picture, which is scene.supertile pixels wide and drawn scene.thumb wide
+  const half = scene.thumb / 2, scale = scene.supertile / scene.thumb;
   scene.rooms.forEach((room, number) => {
     const [cx, cy] = positions.rooms[number];
     const image = room.compact || room.hidden ? null : picture(room.picture);
@@ -332,7 +335,7 @@ function drawRooms(readable) {
 
 function drawLinks() {
   const isStrong = (link) => focusedRoom !== null && !link.interior && (link.a === focusedRoom || link.b === focusedRoom);
-  // Strong links are drawn last, so they are on top
+  // The links that touch the focused room are drawn last, so that they are on top of the others
   for (const link of [...scene.links.filter((link) => !isStrong(link)), ...scene.links.filter(isStrong)]) {
     const { path, arrow } = link, strong = isStrong(link);
     const colour = focusedRoom === null || link.interior || strong ? link.colour : scene.fadedLink;
@@ -374,7 +377,7 @@ function drawSquare(x, y, size, fill, edge, width) {
   context.strokeRect(x - size / 2, y - size / 2, size, size);
 }
 
-// A boss, or one of a kill room's enemies
+// Draws the plate of a boss or of a kill room enemy, centred on (x, y)
 function drawPlate(plate, x, y) {
   drawSquare(x, y, plate.size, plate.fill, plate.edge, 1);
   const image = plate.picture && picture(plate.picture);
@@ -502,14 +505,15 @@ function draw() {
 
 // ---------------------------------------------------------------- mouse
 
-// Converts a canvas point to map coordinates
+// Converts a point in CSS pixels from the canvas's top left corner to world coordinates
 function worldPoint([left, top]) {
   const { x, y, zoom } = cameras[shown];
   return [(left - canvas.clientWidth / 2) / zoom + x, (top - canvas.clientHeight / 2) / zoom + y];
 }
 
 // The topmost thing at a canvas point: {text, room, and at most one of icon, door, plate, check and link}.
-// room and link are indexes into scene.rooms and scene.links
+// icon and plate are objects from the scene. door and check are names. room and link are indexes into scene.rooms and
+// scene.links. A hit on a count has tip, the text of its tooltip, and none of the five
 function hitAt(point) {
   const [x, y] = worldPoint(point), { zoom } = cameras[shown];
   const icon = scene.icons.findLast((icon) => {
@@ -547,7 +551,7 @@ function hitAt(point) {
     return pieces.some(([left, top, right, bottom]) => x >= cx + left && x <= cx + right && y >= cy + top && y <= cy + bottom);
   });
   const room = roomNumber < 0 ? undefined : roomNumber;
-  // The paths and the point are both in map units, so test with the identity transform
+  // The paths and the point are both in world coordinates, so test with the identity transform
   context.save();
   context.setTransform(1, 0, 0, 1, 0, 0);
   context.setLineDash([]);
@@ -582,7 +586,7 @@ function mouseMoved(point) {
 
 const ready = () => cameras[shown];
 
-// gui/Doors/mouse.py decides what a click does. It gets the hit taken at pointerdown
+// gui/Doors/mouse.py decides what a click does. It is passed the hit computed at pointerdown, not at pointerup
 
 canvas.onpointerdown = (event) => {
   if (!ready() || press) return;
@@ -654,7 +658,7 @@ function openFile() {
 $("file").onchange = async (event) => {
   const [file] = event.target.files;
   if (file) await tracker.open_text(await file.text(), file.name);
-  event.target.value = ""; // so the same file can be picked again
+  event.target.value = ""; // reset, so that picking the same file again fires onchange
 };
 function saveFile() {
   if (!tracker) return;
@@ -704,7 +708,7 @@ function unpack(python, zip) {
 }
 
 // Returns a snapshot of Python's memory, taken after importing preload.py. Making one takes most of the startup time, so
-// it is kept in Cache Storage for the next visit. It is made again when the hash of python.zip, Pyodide's URL (which
+// it is cached in Cache Storage for the next visit. It is made again when the hash of python.zip, Pyodide's URL (which
 // contains its version) or the user agent changes. Returns null if Cache Storage is unavailable: making a snapshot on
 // every visit would be slower than starting without one.
 async function pythonMemory(zip) {
@@ -732,7 +736,7 @@ async function pythonMemory(zip) {
 }
 
 // Loads Pyodide from a snapshot. Pyodide 314 does not grow the WebAssembly memory to fit the snapshot, so a snapshot
-// larger than the initial memory fails to load
+// larger than the initial memory fails to load. createPyodideModule grows the memory first to work around that
 async function loadMemory(memory) {
   async function createPyodideModule(options) {
     const { default: create } = await import($("pyodide").src.replace("pyodide.js", "pyodide.asm.mjs"));

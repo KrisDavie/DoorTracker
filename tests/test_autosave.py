@@ -55,7 +55,7 @@ def test_a_change_is_saved_and_the_next_window_gets_the_map_back(open_window, tm
     first.pages[TAB].view.set_camera(120, -40, 0.5)
     QTest.qWait(50)
 
-    # The change triggered the save: the window is still open
+    # The autosave file was written by the change itself: the window has not been closed
     saved = yaml.safe_load((tmp_path / "autosave-0102030405.yaml").read_text())
     assert len(saved[TAB]["door_links"]) == 3
 
@@ -346,7 +346,7 @@ def test_with_autosave_off_a_different_seed_asks_before_the_map_changes_seed(ans
     assert tracker.ui.asked == ["Different seed"]
     assert links(tracker) == ([] if answer == NEW_MAP else old_map)
     assert tracker.seed_hash == (SEED_A if answer == DISCONNECT else SEED_B)
-    # It is asked once for the new seed
+    # Reading the same seed again does not ask the question again
     assert see_seed(tracker, tracker.seed_hash)
 
 

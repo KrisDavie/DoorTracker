@@ -42,7 +42,7 @@ def test_a_click_on_a_boss_picks_it_and_a_right_click_takes_that_back():
     hit = Hit(node=Node(*tile), boss=tile)
     click(dungeon, hit)
     assert dungeon.model.bosses == {tile: "Arrghus"}
-    # Closing the picker changes nothing
+    # The second pick is None, as when the picker is closed: the boss stays set
     click(dungeon, hit)
     assert dungeon.model.bosses == {tile: "Arrghus"}
     right_click(dungeon, hit)
@@ -154,10 +154,10 @@ def test_dragging_moves_what_was_pressed_on_or_else_the_view():
     assert press.drag(10.0, 0.0)
     asyncio.run(press.release(clicked=True))
     assert model.pos[node][0] == before[node][0] + 10.0 and not model.held
-    # A link over a room moves the room
+    # A press on a link that is drawn over a room drags that room
     edge = next(edge for edge in model.edges() if edge.link is not None)
     assert mouse.Press(dungeon, Hit(edge=edge), node).node == node
-    # The background moves the view
+    # A press on the background drags no room: drag() returns False, and the UI pans the view
     assert not mouse.Press(dungeon, Hit(), None).drag(10.0, 0.0)
 
 

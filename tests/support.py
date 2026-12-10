@@ -28,8 +28,8 @@ VANILLA = [*default_door_connections, *spiral_staircases, *straight_staircases, 
 
 
 class FakeUI:
-    """A UI that shows nothing. ask returns the given answers in order. The pickers and the menu return the given
-    picks in order."""
+    """A UI that shows nothing. Each ask call returns the next of the answers passed to the constructor. Each picker
+    or menu call returns the next of picks."""
 
     tracker: Tracker
 

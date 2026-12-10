@@ -20,7 +20,7 @@ def edge_text(model: GraphModel, edge: Edge) -> str:
     text = f"{way[0]}  →  {way[1]}" if way else f"{edge.a}  ↔  {edge.b}"
     if edge.link is None and model.rooms.node(edge.a) != model.rooms.node(edge.b):
         if edge.kind in (EdgeKind.WARP, EdgeKind.HOLE):
-            # edge.b is a port, not a door, so show the destination room's title
+            # For a warp or hole, edge.b is not a door name, so show the destination room's title instead
             text = f"{edge.a}  →  {model.rooms.title(model.rooms.node(edge.b))}"
         if edge.kind is EdgeKind.WARP:
             text += "   (warp)"
@@ -46,16 +46,17 @@ def enemy_text(enemy: EnemySpot) -> str:
 
 
 def count_text(count: Count) -> str:
-    """The names of the drops counted. A repeated name is listed once, with how many."""
+    """The names of the count's drops, comma separated. A name that occurs more than once is listed once, prefixed with
+    the number of times it occurs."""
     named = Counter(drop.what for drop in count.drops)
     return ", ".join(name if number == 1 else f"{number} {name}" for name, number in named.items())
 
 
 def icon_text(model: GraphModel, door: str) -> str:
-    """door: the door the icon is on."""
+    """The hover text of a door icon: the door's name and the icon's name. door: the door the icon is on."""
     return f"{door}: {model.special_doors.get(door, '')}"
 
 
 def linking_text(door: str) -> str:
-    """Shown in front of the hover text while a link is in progress. door: the link's first door."""
+    """The text the UIs put before the hover text while a link is in progress. door: the link's first door."""
     return f"Linking {door} — click another door (Esc to cancel)"

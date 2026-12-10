@@ -22,7 +22,8 @@ class JsException(Exception):
 
 
 class JsPage:
-    """A fake of the functions page.js exposes to page.py. Records each call. The menu returns the given picks."""
+    """A fake of the functions page.js exposes to page.py. Records each call in calls. Each showMenu call returns the
+    next value of picks, which the test sets."""
 
     def __init__(self):
         self.calls = []  # (name, arguments)
@@ -94,7 +95,6 @@ def test_what_the_page_is_given_to_draw_is_whole(page):
     contents, scene, positions = json.loads(page.contents()), json.loads(page.scene()), json.loads(page.positions())
     assert TAB in contents["dungeons"] and json.loads(page.held())["slots"]
     assert scene["rooms"] and len(positions["rooms"]) == len(scene["rooms"])
-    # positions has a path for every link
     assert scene["links"] and len(positions["links"]) == len(scene["links"])
     # Every picture is in a folder that web/build.py writes
     folders = {"rooms", "icons", "items", "bosses", "enemies"}

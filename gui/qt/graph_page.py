@@ -110,8 +110,8 @@ def draw_pixel_art(painter: QPainter, target: QRectF, picture: QPixmap) -> None:
 
 
 def draw_plate(painter: QPainter, x: float, y: float, side: float, colours: tuple[str, str], picture: QPixmap | None) -> None:
-    """Draw a square plate centred on (x, y) with a picture on it. The picture is scaled to fit inside the plate's
-    edge and keeps its aspect ratio. colours: (fill, edge)."""
+    """Draw a square plate centred on (x, y) with a picture on it. The picture keeps its aspect ratio and is scaled so
+    that its longer side is side - 2 * PLATE_EDGE. colours: (fill, edge)."""
     fill, edge = colours
     painter.setPen(QPen(QColor(edge), 1))
     painter.setBrush(QColor(fill))
@@ -123,7 +123,6 @@ def draw_plate(painter: QPainter, x: float, y: float, side: float, colours: tupl
 
 
 def pixmap(image: Image.Image) -> QPixmap:
-    """Convert a PIL image to a QPixmap."""
     rgba = image.convert("RGBA")
     return QPixmap.fromImage(QImage(rgba.tobytes(), rgba.width, rgba.height, rgba.width * 4, QImage.Format.Format_RGBA8888).copy())
 
@@ -172,11 +171,11 @@ class Assets:
         return levels[512]
 
     def pixmap_of(self, wanted: drawing.Picture | None) -> QPixmap | None:
-        """The pixmap for a drawing.Picture. None for None, and for an icon that has no picture."""
+        """The pixmap for a drawing.Picture. Returns None if wanted is None, or if it names an icon that has no picture."""
         if wanted is None:
             return None
         if wanted.kind == "item":
-            return picture(wanted.name)  # items_panel.picture
+            return picture(wanted.name)  # picture is imported from items_panel.py
         if wanted not in self._pixmaps:
             if wanted.name == REACHABLE:
                 self._pixmaps[wanted] = question_mark()
@@ -847,8 +846,8 @@ class GraphPage(QWidget):
         self._tip_timer.setInterval(TIP_DELAY)
         self._tip_timer.timeout.connect(self._show_tip)
         self._focus: Node | None = None  # hovered room; links not touching it are faded
-        self._press: mouse.Press | None = None  # the left button's press, while it is down
-        self._press_at = QPointF()  # the mouse position at the last move of that press, in view pixels
+        self._press: mouse.Press | None = None  # the current press of the left button. None while the button is up
+        self._press_at = QPointF()  # the view position that the next drag step is measured from: where the button went down, then where the last step ended
         self._rooms: dict[Node, RoomItem] = {}
         self._doors: dict[Node, DoorsItem] = {}
         self._labels: dict[Node, LabelItem] = {}
@@ -1049,8 +1048,8 @@ class GraphPage(QWidget):
             self.fit_view()
 
     def map_replaced(self) -> None:
-        """A different map was loaded. Rebuild, and use its saved camera if it has one. If it has none, rebuild fits
-        the map once the tab is shown."""
+        """The DungeonMap was loaded or cleared. Rebuild, and move the view to the map's saved camera if it has one.
+        A map with no camera is fitted to the view: by rebuild if the tab is visible, otherwise by showEvent."""
         self.rebuild()
         if self.dungeon.camera is not None:
             self._settling_size = False  # otherwise the next resize would call fit_view and discard this camera
@@ -1138,8 +1137,8 @@ class GraphPage(QWidget):
         node = hit.node if hit.edge is None else self.node_at(scene_pos)
         if node is not None and node in self._doors:
             x, y = self.model.pos[node]
-            # Plates are tested before checks because they are drawn over them. When zoomed out, a check's hit area
-            # is larger than its square
+            # Plates are tested before checks. They are drawn over the checks, and when zoomed out a check's hit area
+            # is larger than its square, so it can overlap a plate
             for enemy in self._doors[node].enemies:
                 if abs(scene_pos.x() - x - enemy.x) <= ENEMY_SIZE / 2 and abs(scene_pos.y() - y - enemy.y) <= ENEMY_SIZE / 2:
                     return Hit(node=node, enemy=(enemy.room, enemy.number))

@@ -162,7 +162,7 @@ class TrackerUI(Protocol):
     def seed_map_wanted(self) -> bool: ...  # if True, read the seed's layout from the ROM and call seed_map_read
 
     @property
-    def maps(self) -> Mapping[str, TrackerMap]: ...  # by dungeon name
+    def maps(self) -> Mapping[str, TrackerMap]: ...  # dungeon name -> that dungeon's map
 
     def set_status(self, text: str) -> None: ...
 

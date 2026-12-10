@@ -134,7 +134,6 @@ def test_the_window_has_each_picture_at_the_size_it_draws_it(window):
     assets = window.assets
     tile = next(tile for tile in SUPERTILES if has_dead_rooms(tile))
     assert assets.tile(tile, 512).width() == 512 and assets.tile(tile, 100, trimmed=True).width() == 128
-    # The trimmed picture is different
     assert assets.tile(tile, 512).toImage() != assets.tile(tile, 512, trimmed=True).toImage()
     assert assets.thumbnail(tile, 100).width() == 100
     for shown in (assets.icon("Bow"), assets.icon("Skull"), assets.icon(POT), assets.icon(REACHABLE)):

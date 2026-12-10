@@ -31,7 +31,7 @@ from pictures import boss_path, enemy_path, icon_path, item_path, room_path
 
 SNI_PORT = 8190  # SNI's gRPC-web port
 LEFT_BUTTON, MIDDLE_BUTTON, RIGHT_BUTTON = 0, 1, 2  # MouseEvent.button values
-PICTURE_PATHS = {"icon": icon_path, "item": item_path, "boss": boss_path, "enemy": enemy_path}  # by Picture.kind
+PICTURE_PATHS = {"icon": icon_path, "item": item_path, "boss": boss_path, "enemy": enemy_path}  # Picture.kind -> the function that returns a picture's path
 
 
 def picture_path(picture: drawing.Picture | None) -> str | None:
@@ -53,7 +53,7 @@ class BrowserStorage:
         except JsException:
             self._storage = None
             self.blocked = True
-        self._kept: dict[str, str] = {}  # used when localStorage is blocked
+        self._kept: dict[str, str] = {}  # name -> text. Used instead of localStorage when it is blocked
 
     def exists(self, name: str) -> bool:
         return bool(self._get(name))
@@ -96,7 +96,7 @@ class BrowserStorage:
 
 def icon_choice(name: str, row: int, column: int, taken: bool = False) -> dict:
     """A door icon choice, in the format menus.js's pickPicture takes."""
-    # REACHABLE has no picture file
+    # REACHABLE has no picture file, so its choice is the text "?"
     look = {"text": "?"} if name == REACHABLE else {"picture": icon_path(name)}
     return {"value": name, "title": name.replace("_", " "), "row": row, "column": column, "taken": taken, **look}
 
@@ -185,7 +185,7 @@ class Page:
             js_page.roomsMoved()
 
     def player_moved(self, dungeon: str) -> None:
-        self.rooms_moved(dungeon)  # positions() includes the player
+        self.rooms_moved(dungeon)  # page.js then calls positions() again, which includes the player's position
         canvas = js.document.getElementById("map")
         camera = self.tracker.maps[dungeon].follow_player(canvas.clientWidth, canvas.clientHeight)
         if camera is not None:
@@ -288,7 +288,8 @@ class Page:
     # ------------------------------------------------------------ the shown map
 
     def scene(self) -> str:
-        """Everything drawn on the shown map except what positions() returns, as JSON."""
+        """As JSON: everything page.js needs to draw the shown map, except the positions, which positions() returns.
+        Also sets self.nodes, self.lines and self.edges, which positions() and _hit() index into."""
         model, first_door, head = self.model, self.map.selected_door, self.tracker.player_head
         self.nodes = drawing.drawn_nodes(model)
         numbers = {node: number for number, node in enumerate(self.nodes)}
@@ -311,7 +312,7 @@ class Page:
         ]
         self.lines = drawing.lines(model)
         self.edges = [line.edge for line in self.lines]
-        # Their paths are in positions()
+        # The links' paths are in positions()
         links = [
             {
                 "a": numbers[line.node_a],
@@ -331,7 +332,7 @@ class Page:
                 "rooms": [self._room(node) for node in self.nodes],
                 "icons": icons,
                 "links": links,
-                "linking": linking,  # the first door of a link in progress
+                "linking": linking,  # where the first door of a link in progress is. None if no link is in progress
                 "playerHead": None if head is None else base64.b64encode(head).decode(),
                 "background": DUNGEON_BACKGROUNDS.get(self.map.name, style.BACKGROUND),
                 "fadedLink": style.EDGE_FADED,
@@ -444,11 +445,12 @@ class Page:
         return json.dumps({"rooms": [model.pos[node] for node in self.nodes], "player": player, "pushes": pushes, "links": links})
 
     def fit(self, width: float, height: float) -> str:
-        """The camera that fits the shown map in a view of this size, as JSON."""
+        """As JSON: the camera that fits the shown map in a view of width x height pixels."""
         return json.dumps(view.fit(self.model.bounds(), width, height))
 
     def _ways_in(self, dungeon: DungeonMap) -> str:
-        """The icon picker's choices.ways_in row for a dungeon, as JSON."""
+        """As JSON: the icon picker's last row for a dungeon, which is the choices from choices.ways_in. An entrance
+        that is already on the map is marked taken."""
         taken = dungeon.entrances_taken()
         return json.dumps([icon_choice(name, 0, column, name in taken) for name, column in ways_in(dungeon.model.tab_world).items()])
 
@@ -458,7 +460,7 @@ class Page:
     # scene()'s rooms and links, so they are only valid until the next scene() call
 
     def _hit(self, found_json: str) -> tuple[Hit, Node | None]:
-        """Convert page.js's hit to a Hit and the room under the mouse."""
+        """Convert a hit from page.js, given as JSON, to a Hit and the node of the room under the mouse, or None."""
         found = json.loads(found_json)
         node = self.nodes[found["room"]] if "room" in found else None
         if "icon" in found:
@@ -476,18 +478,23 @@ class Page:
         return Hit(node=node), node
 
     def press(self, found: str) -> None:
-        """A mouse button was pressed on found. release() handles the click, on the map shown at the time of the press."""
+        """Called by page.js on pointerdown. found: page.js's hit, as JSON. release() acts on the map that was shown
+        when the button went down."""
         hit, room_under = self._hit(found)
         self._press = mouse.Press(self.map, hit, room_under)
 
     def drag(self, dx: float, dy: float) -> bool:
-        """The mouse moved by (dx, dy) in map units with the left button down. Returns False if page.js should pan
-        the view."""
+        """Called by page.js when the mouse moves by (dx, dy) world units with the left button down. Returns False if
+        page.js should pan the view."""
         return self._press is not None and self._press.drag(dx, dy)
 
     async def release(self, clicked: int | None, x: float, y: float) -> str | None:
-        """clicked: the button that was clicked, or None if the press was a drag or another button ended it.
-        x, y: the map position. Returns mouse.FIT or mouse.RELAYOUT if page.js has to do that."""
+        """Called by page.js on pointerup.
+
+        clicked: the MouseEvent.button of the click. None if the press was a drag, or if a different button ended it.
+        x, y: the mouse position in world coordinates.
+
+        Returns mouse.FIT or mouse.RELAYOUT if the user picked that menu entry, for page.js to perform."""
         press, self._press = self._press, None
         if press is None:
             return None

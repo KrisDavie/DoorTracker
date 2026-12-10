@@ -14,29 +14,33 @@ FIT, RELAYOUT, UNPIN_ALL, ADD = "Fit to window", "Re-layout", "Unpin all", "Add 
 
 @dataclass(frozen=True)
 class Hit:
-    """The topmost thing under the mouse. One of node, door, icon and edge is set, or none of them over the background.
-    check, boss, enemy and count are set along with node."""
+    """The topmost thing under the mouse. At most one of node, door, icon and edge is set. All four are None over the
+    background. check, boss, enemy and count identify something drawn on a room, so node is set whenever one of them
+    is."""
 
     node: Node | None = None
-    door: str | None = None  # a door dot
-    icon: str | None = None  # the door that the icon is on
+    door: str | None = None  # the door whose dot is under the mouse
+    icon: str | None = None  # the door whose icon is under the mouse
     edge: Edge | None = None
-    check: str | None = None
-    boss: Tile | None = None  # a boss room's tile
-    enemy: tuple[str, int] | None = None  # a kill room enemy: (room, number)
-    count: str | None = None  # Count.kind
+    check: str | None = None  # the check's name
+    boss: Tile | None = None  # the tile of the boss room whose boss plate is under the mouse
+    enemy: tuple[str, int] | None = None  # (kill room, enemy number) of the enemy plate under the mouse
+    count: str | None = None  # Count.kind of the count under the mouse
 
 
 def door_of(dungeon: DungeonMap, hit: Hit) -> str | None:
-    """The door that a click on this hit acts on. An annotation icon counts as its door. An entrance icon does not."""
+    """The door that a click on this hit acts on: hit.door, or the door of an annotation icon. None for an entrance
+    icon and for anything that is not a door."""
     if hit.icon is not None and hit.icon not in dungeon.model.lobby_door_names():
         return hit.icon
     return hit.door
 
 
 def node_to_move(dungeon: DungeonMap, hit: Hit, room_under: Node | None) -> Node | None:
-    """The node that a left drag moves and a Ctrl click pins. None if the drag should pan the view instead: on the
-    background, or on a link between two blocks that is not over a room. room_under: the room under the mouse."""
+    """The node that a left drag moves and a Ctrl click pins. None if a drag should pan the view instead. That is the
+    case on the background, and on a link between two blocks at a point where no room is under the link.
+
+    room_under: the room under the mouse. It differs from hit.node when a link is drawn over the room."""
     model = dungeon.model
     if hit.node is not None:
         return hit.node
@@ -45,8 +49,9 @@ def node_to_move(dungeon: DungeonMap, hit: Hit, room_under: Node | None) -> Node
         return model.rooms.node(door)
     if hit.edge is not None:
         if room_under is not None:
-            return room_under  # a link over a room acts on that room
-        # A joined link, or a link between two doors of one node, is inside one block
+            return room_under  # the link is drawn over a room, so the drag moves that room
+        # A joined link, and a link between two doors of one node, has both ends in the same block (model.blocks).
+        # Dragging it moves the node of edge.a
         if hit.edge.link in model.blocks.joined or model.rooms.node(hit.edge.a) == model.rooms.node(hit.edge.b):
             return model.rooms.node(hit.edge.a)
     return None
@@ -62,8 +67,8 @@ class Press:
         self.moved = False
 
     def drag(self, dx: float, dy: float) -> bool:
-        """The mouse moved by (dx, dy) in map units with the left button down. Moves the pressed node. Returns False
-        if there is none: the UI then pans the view."""
+        """Called when the mouse moves by (dx, dy) world units with the left button down. Moves self.node. Returns
+        False if there is no node to move, in which case the UI pans the view."""
         self.moved = True
         if self.node is None or self.node not in self.dungeon.model.pos:
             return False
@@ -71,7 +76,8 @@ class Press:
         return True
 
     async def release(self, clicked: bool) -> None:
-        """clicked: the release ends a left click."""
+        """Called when the button is released. Ends the drag, if there was one. clicked: True if the left button was
+        released. That is handled as a left click unless the mouse moved during the press."""
         self.dungeon.drop()
         if clicked and not self.moved:
             await left_click(self.dungeon, self.hit)
@@ -112,10 +118,13 @@ def middle_click(dungeon: DungeonMap, hit: Hit) -> None:
 
 
 async def right_click(dungeon: DungeonMap, hit: Hit, x: float, y: float) -> str | None:
-    """Mostly undoes what a left click does. x, y: the map position, used by ADD.
+    """Handles a right click. On a check, boss, enemy, icon or link it clears what a left click set. On a door it
+    opens the icon picker. On a room or on the background it opens a context menu.
 
-    Returns FIT or RELAYOUT if the user picked it from the menu. The UI performs those, because it owns the view and
-    shows a wait cursor during a relayout."""
+    x, y: the click's position in world coordinates, where ADD puts the new supertile.
+
+    Returns FIT or RELAYOUT if the user picked that entry from the menu. The UI performs those two, because it owns
+    the view and shows a wait cursor during a relayout."""
     model, ui = dungeon.model, dungeon.tracker.ui
     if hit.check is not None:
         dungeon.tracker.set_collected(hit.check, False)
@@ -133,7 +142,7 @@ async def right_click(dungeon: DungeonMap, hit: Hit, x: float, y: float) -> str 
         if icon:
             dungeon.annotate(hit.door, icon)
     elif hit.edge is not None:
-        # Only links can be removed, not a supertile's fixed connections
+        # An edge with no link is a fixed connection inside a supertile, which cannot be removed
         if hit.edge.link is not None:
             dungeon.remove_link(hit.edge.link)
     elif hit.node is not None:
@@ -156,7 +165,8 @@ async def right_click(dungeon: DungeonMap, hit: Hit, x: float, y: float) -> str 
 
 
 async def double_click(dungeon: DungeonMap, hit: Hit, x: float, y: float) -> None:
-    """Adds a supertile beyond a door, or at (x, y) if the background was clicked."""
+    """On a door, opens the supertile picker and places the chosen supertile on the far side of that door. On the
+    background, places it at (x, y), the click's position in world coordinates."""
     door = door_of(dungeon, hit)
     if door is not None:
         place = dungeon.place_beyond(door)

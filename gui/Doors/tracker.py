@@ -51,9 +51,10 @@ from gui.Doors.rooms import DOORS, INTERIOR_DOORS, WHOLE, Node, Tile, door_vecto
 from gui.Doors.seed_map import SeedMap
 from gui.Doors.view import Camera
 
-# Seconds from the last change to the autosave
+# Delay in seconds between a change to the map and the autosave that writes it
 SAVE_DELAY = 1.0
-# With Simulate on the rooms keep moving, so save again this many seconds later
+# With Simulate on, the layout keeps moving rooms after an autosave. One more autosave is made this many seconds later
+# to record where they ended up
 DRIFT_SAVE_DELAY = 10.0
 SETTINGS = "settings.yaml"
 LATEST = "latest.txt"  # contains the name of the newest autosave
@@ -65,63 +66,72 @@ FORCE, OK, YES, NO = "Force Auto-Tracking", "OK", "Yes", "No"
 OLD_ITEMS = {SWORDLESS, "swamp in place"}
 # Dungeon names used by older versions
 OLD_DUNGEONS = {"Agahnims_Tower": "Castle_Tower"}
-# Settings that change which blocks exist or their shapes
+# Settings that change which blocks exist or their shapes. Changing one runs a relayout of every map
 BLOCK_OPTIONS = {"auto_join", "trim_rooms", "split_rooms"}
-# Layout force settings
+# Settings of the layout's forces. Changing one runs model.settle on the shown map at once, and on each other map when
+# it is next shown
 FORCE_OPTIONS = {"spacing", "dead_end_pull", "repulsion"}
-# Other settings the models read
+# The other settings that a GraphModel reads. Changing one recomputes every map without moving its rooms
 MAP_OPTIONS = {"show_all_doors", "hide_single_route_tiles", *seed_settings.DEFAULTS}
 
 
 
 class UI(Protocol):
-    """What a UI implements. Each *_changed method means: read that state from the Tracker again and show it."""
+    """The interface through which the Tracker and its DungeonMaps call the UI."""
 
-    # Returns the chosen answer. Closing the dialog returns the last one.
-    # warning: the text is HTML, and the last answer is the default button
+    # Shows a dialog with one button per answer and returns the answer chosen. Closing the dialog returns the last
+    # answer. warning: the text is HTML, and the last answer is the default button
     async def ask(self, title: str, text: str, *answers: str, warning: bool = False) -> str: ...
 
     def warn(self, title: str, text: str) -> None: ...
 
-    # Each returns the choice, or None if cancelled
-    async def pick_icon(self, dungeon: "DungeonMap") -> str | None: ...  # an icon for a door on this map
+    # The four pick_* methods open a picker dialog and return the user's choice, or None if the dialog was closed
+
+    async def pick_icon(self, dungeon: "DungeonMap") -> str | None: ...  # the icon to put on a door of this map
 
     async def pick_boss(self) -> str | None: ...
 
-    async def pick_enemy(self) -> str | None: ...  # a kind of enemy
+    async def pick_enemy(self) -> str | None: ...  # the kind of a kill room enemy
 
-    async def pick_tile(self, dungeon: "DungeonMap") -> Tile | None: ...  # a supertile to add to this map
+    async def pick_tile(self, dungeon: "DungeonMap") -> Tile | None: ...  # the supertile to add to this map
 
-    async def menu(self, *entries: str) -> str | None: ...  # a context menu at the mouse
+    # Shows a context menu at the mouse position and returns the entry picked, or None if the menu was closed
+    async def menu(self, *entries: str) -> str | None: ...
 
-    def option_changed(self, name: str) -> None: ...  # a setting's value, or whether it is enabled
+    # The methods from option_changed to repaint_maps each tell the UI that some state changed. The UI reads that state
+    # again and shows it
 
-    def autosave_changed(self) -> None: ...  # autosave_on
+    def option_changed(self, name: str) -> None: ...  # settings[name] changed, or Tracker.can_set(name) did
 
-    def tracking_changed(self) -> None: ...  # tracking, light and status
+    def autosave_changed(self) -> None: ...  # Tracker.autosave_on changed
 
-    def devices_changed(self) -> None: ...  # devices and device
+    def tracking_changed(self) -> None: ...  # Tracker.tracking, light or status changed
 
-    def map_changed(self, dungeon: str) -> None: ...  # rebuild the whole map
+    def devices_changed(self) -> None: ...  # Tracker.devices or device changed
 
-    def map_replaced(self, dungeon: str) -> None: ...  # a different map was loaded: also use its camera
+    def map_changed(self, dungeon: str) -> None: ...  # anything on the dungeon's map may have changed: draw all of it again
 
-    def rooms_moved(self, dungeon: str) -> None: ...  # only room positions changed
+    # The dungeon's map was loaded or cleared: draw all of it again and move the view to DungeonMap.camera. If camera
+    # is None, fit the map to the view
+    def map_replaced(self, dungeon: str) -> None: ...
 
-    def player_moved(self, dungeon: str) -> None: ...
+    def rooms_moved(self, dungeon: str) -> None: ...  # only the positions of the dungeon's rooms changed
 
-    def held_changed(self) -> None: ...  # progress.items or progress.small_keys
+    def player_moved(self, dungeon: str) -> None: ...  # the dungeon's model.player changed
 
-    def repaint_maps(self) -> None: ...  # collected checks, which drops are checks, or the player sprite
+    def held_changed(self) -> None: ...  # progress.items or progress.small_keys changed
 
-    def highlight_dungeon(self, dungeon: str | None) -> None: ...  # mark the tab of the dungeon the player is in
+    # Something drawn on every map changed: the collected checks, which drops are checks, or the player's sprite
+    def repaint_maps(self) -> None: ...
 
-    def select_dungeon(self, dungeon: str) -> None: ...  # switch to its tab, then call Tracker.show
+    def highlight_dungeon(self, dungeon: str | None) -> None: ...  # mark the tab of the dungeon the player is in. None: mark no tab
+
+    def select_dungeon(self, dungeon: str) -> None: ...  # switch to the dungeon's tab, then call Tracker.show(dungeon)
 
     # Call Tracker.autosave_due after this many seconds, replacing any pending call
     def save_after(self, seconds: float) -> None: ...
 
-    def cancel_save(self) -> None: ...
+    def cancel_save(self) -> None: ...  # cancel the pending save_after call, if there is one
 
     def start_task(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]: ...
 
@@ -135,11 +145,11 @@ class Storage(Protocol):
 
     def write(self, name: str, text: str) -> None: ...
 
-    def names(self) -> list[str]: ...  # every file, newest first if the storage has timestamps
+    def names(self) -> list[str]: ...  # the name of every file. Newest first, if the storage records modification times
 
     def remove(self, name: str) -> None: ...  # raises OSError on failure
 
-    def location(self, name: str) -> str: ...  # how to refer to the file in a message
+    def location(self, name: str) -> str: ...  # what to call the file in a message to the user. On the desktop, its path
 
 
 def autosave_name(seed_hash: str | None) -> str:
@@ -160,10 +170,10 @@ class DungeonMap:
         self.model = GraphModel(dungeon_worlds[name], tracker.settings, tracker.progress)
         for option, attribute in MODEL_OPTIONS.items():
             setattr(self.model, attribute, tracker.settings[option])
-        self.camera: Camera | None = None  # None until the UI first fits the map
+        self.camera: Camera | None = None  # the view's camera, saved with the map. None: the UI fits the map to its view
         self._followed: Node | None = None  # the player's node at the last follow_player call
-        self.selected_door: str | None = None  # first door of a link in progress
-        self._forces_stale = False  # a force setting changed while this map was not shown
+        self.selected_door: str | None = None  # the first door of a link in progress
+        self._forces_stale = False  # True: a setting in FORCE_OPTIONS changed, and the layout has not been settled since
 
     def changed(self) -> None:
         self.tracker.ui.map_changed(self.name)
@@ -180,7 +190,7 @@ class DungeonMap:
         if name in MODEL_OPTIONS:
             setattr(self.model, MODEL_OPTIONS[name], self.tracker.settings[name])
         if name in FORCE_OPTIONS:
-            # A map that is not shown settles when it is next shown
+            # Only the shown map is settled now. Tracker.show settles any other map when its tab is next opened
             self._forces_stale = True
             if self.tracker.shown == self.name:
                 self.settle_if_stale()
@@ -195,7 +205,7 @@ class DungeonMap:
             self._forces_stale = False
             if not self.tracker.settings["simulate"]:
                 self.model.settle(150)
-            # The repulsion shapes changed even if no room moved
+            # Notify the UI even if no room moved: the force settings also change the shapes that Show Repulsion draws
             self._rooms_moved()
 
     # ----------------------------------------------------------------- saved state
@@ -228,10 +238,10 @@ class DungeonMap:
         self.model.reveal_bosses(bosses)
         self.changed()
 
-    # ---------------------------------------------------------- done by the player
+    # ---------------------------------------------------------- called by the UIs
 
     def move_camera(self, x: float, y: float, zoom: float) -> None:
-        """The UI panned or zoomed."""
+        """Set the camera and schedule an autosave. The UI calls this when the user pans or zooms."""
         self.camera = (x, y, zoom)
         self.tracker.save_later()
 
@@ -252,7 +262,7 @@ class DungeonMap:
 
     def relayout(self) -> None:
         if self.model.relayout():
-            # The map had no positions before, so fit it
+            # model.relayout() returned True: the map had no positions before. Clearing the camera makes the UI fit the map
             self.camera = None
             self._replaced()
         else:
@@ -349,7 +359,8 @@ class DungeonMap:
         return {tile for tile, count in used.items() if count >= eg_tile_multiuse.get(tile, 1)} | set(self.tiles)
 
     def place_beyond(self, door: str) -> tuple[float, float] | None:
-        """Where to place a new supertile beyond a door. None if the door is already linked or is interior."""
+        """The world position for a new supertile on the far side of a door. None if the door is already linked or is
+        an interior door."""
         if self.model.has_target(door) or door in INTERIOR_DOORS:
             return None
         x, y = self.model.port(door)
@@ -358,7 +369,7 @@ class DungeonMap:
         return x + dx * reach, y + dy * reach
 
     def add_tile(self, tile: Tile, x: float, y: float) -> None:
-        # Added by hand: show it lit
+        # A supertile that the user adds is shown lit, even if it is a dark room
         if self.model.add_tile(tile, has_been_lit=True, at=(x, y)):
             self.changed()
 
@@ -379,7 +390,7 @@ class DungeonMap:
             self.changed()
 
     def counts(self, node: Node) -> list[drawing.Count]:
-        """The counts of pots and enemies drawn on a node."""
+        """The pot and enemy counts to draw on a node. Empty if the Checks setting is off."""
         return drawing.counts(self.model, node, self.tracker.drops_left(node.tile)) if self.tracker.settings["show_checks"] else []
 
     # ------------------------------------------------- called by sni_tracker.py
@@ -389,7 +400,8 @@ class DungeonMap:
         return self.model.tiles
 
     def auto_add_tile(self, tile: Tile, was_lit: bool = False, player: tuple[float, float] | None = None) -> None:
-        """Add a supertile the player entered. player=(x, y) within it."""
+        """Add a supertile that the player entered. player: the player's (x, y) in game pixels from the supertile's
+        top left corner."""
         if self.model.add_tile(tile, has_been_lit=was_lit, player=player):
             self.changed()
 
@@ -403,7 +415,7 @@ class DungeonMap:
             return
         node = self.model.move_player(tile, x, y)
         if node is None:
-            return  # part not known yet; see GraphModel.locate
+            return  # it is not known yet which part of the split supertile the player is in: see GraphModel.locate
         self._player_moved(node)
 
     def _player_moved(self, node: Node | None) -> None:
@@ -427,7 +439,8 @@ class DungeonMap:
         self.arrived(door, added)
 
     def arrived(self, door: str | None, map_changed: bool = False) -> None:
-        """The player entered a room through this door. map_changed: the caller already changed the map."""
+        """Called when the player enters a room through this door. map_changed: True if the caller has changed the
+        map and not yet notified the UI."""
         used = len(self.model.used_entrances)
         if door is not None:
             self.model.arrive(door)
@@ -445,28 +458,35 @@ class DungeonMap:
 
 
 class Tracker:
-    """All of the tracker's state. sni_tracker.py calls it through its TrackerUI protocol."""
+    """All of the tracker's state. sni_tracker.py calls it through its TrackerUI protocol.
+
+    In this class's comments, "the map" means all the dungeon maps together with progress. That is what one tracker
+    file or autosave holds, and what seed_hash applies to."""
 
     def __init__(self, ui: UI, storage: Storage, sni_args: argparse.Namespace, track_by_default: bool = True):
-        """sni_args: SNI's port, and debug.
+        """sni_args: the port and debug arguments, which are passed on to sni_tracker.sni_probe.
         track_by_default: the tracking setting's value until the user sets it.
         """
         self.ui = ui
         self.storage = storage
         self.sni_args = sni_args
-        self.settings: dict[str, Any] = DEFAULT_SETTINGS | {"tracking": track_by_default}  # shared with every map's model
-        self._keep_settings = True  # False after a write fails
+        # Every map's GraphModel is given this same dict
+        self.settings: dict[str, Any] = DEFAULT_SETTINGS | {"tracking": track_by_default}
+        self._keep_settings = True  # False once writing the settings file has failed. Later changes are then not written
         self._load_settings()
         # Items, small keys and collected checks. Saved in the tracker file
         self.progress = Progress()
-        self.seed_hash: str | None = None  # the seed this map belongs to, once known. Saved in the tracker file
+        # Hash of the seed the map belongs to. None until a game or a tracker file provides it. Names the autosave file
+        self.seed_hash: str | None = None
 
-        self.autosave_on: bool = self.settings["autosave"]  # File -> Autosave, for this session
-        self._autosave_started = False  # see start_autosave
-        self._unsaved = False  # changed since the last save
+        # The state of File -> Autosave. _stop_autosave sets it to False for this session without changing the setting
+        self.autosave_on: bool = self.settings["autosave"]
+        self._autosave_started = False  # False until start_autosave has run. Nothing is saved while it is False
+        self._unsaved = False  # True from a call to save_later until the save it scheduled is written or cancelled
         self._latest: str | None = None  # the autosave named in LATEST, which the next launch loads
         self._autosaves: list[str] | None = None  # the contents of AUTOSAVES, once read
-        self._adopt_seed = False  # give this map the next seed read, without asking: see new_map
+        # True: seed_seen assigns the next seed hash read from the game to this map without asking. Set by new_map
+        self._adopt_seed = False
         # Held while choosing which map to show, so that a game reading or a menu action cannot start a second
         # choice while a dialog is open
         self._deciding = asyncio.Lock()
@@ -480,8 +500,10 @@ class Tracker:
         self._connected = False
         self._lost = False
         self.game_seed: str | None = None  # seed hash of the connected game, once read
-        self.game_drops: dict[str, bytes] | None = None  # see drop_checks_read
-        self._player_heads: list[bytes] = []  # see player_sprite_read
+        # None while no game is connected. Otherwise Drop.kind -> the ROM's table of which drops of that kind are
+        # checks: see drops_left
+        self.game_drops: dict[str, bytes] | None = None
+        self._player_heads: list[bytes] = []  # empty, or the player's head sprite for green, blue and red mail
         self._player_dungeon: str | None = None
         self.cheat_wanted = False  # Reveal All Tiles was confirmed and has not been applied yet
 
@@ -559,11 +581,12 @@ class Tracker:
 
     def _show_data(self, data: dict[str, Any]) -> None:
         data = {OLD_DUNGEONS.get(name, name): value for name, value in data.items()}
-        # Old files have neither key
+        # Files from older versions have neither key. They load with the default items and small keys
         items, keys = data.get("items"), data.get("small_keys")
         if items is not None and not isinstance(items, list):
             raise ValueError(f"items: {items!r}")
-        # A seed setting missing from the file keeps its current value. Unknown ones are dropped
+        # A seed setting that the file does not have keeps its current value. Keys under "seed" that are not seed
+        # settings are ignored
         seed = data.get("seed", {})
         if not isinstance(seed, dict):
             raise ValueError(f"seed: {seed!r}")
@@ -588,7 +611,7 @@ class Tracker:
             if name in data:
                 dungeon.load(data[name])
             else:
-                # Not in the file: keep the map, and recompute it for the new items and settings
+                # The file has no entry for this dungeon: keep its map, and recompute it for the new items and settings
                 dungeon.model.update()
                 dungeon.changed()
         self.ui.held_changed()
@@ -672,7 +695,7 @@ class Tracker:
         self._cancel_save()
         name = autosave_name(self.seed_hash)
         try:
-            # _load_autosave treats a file without the "..." end marker as truncated
+            # explicit_end makes "..." the file's last line. _load_autosave rejects a file without it as truncated
             self.storage.write(name, yaml.dump(self.tracker_data(), explicit_end=True))
             if name != self._latest:
                 self.storage.write(LATEST, name)
@@ -695,8 +718,9 @@ class Tracker:
                 try:
                     listed = self.storage.read(AUTOSAVES).split()
                 except ValueError:
-                    traceback.print_exc()  # the file is rewritten below
-            # Autosaves not in the list are older than the list itself, so they go last
+                    traceback.print_exc()  # AUTOSAVES is not text: treat it as empty. It is rewritten below
+            # Autosave files that AUTOSAVES does not list were written before the list existed. They are the oldest, so
+            # they go after the listed ones
             autosaves = listed + [name for name in self.storage.names() if is_autosave(name) and name not in listed]
         else:
             autosaves = listed
@@ -707,7 +731,7 @@ class Tracker:
                 self.storage.remove(name)
             except OSError:
                 traceback.print_exc()
-                kept.append(name)  # retried at the next save
+                kept.append(name)  # the file stays in the list, so the next save tries to delete it again
         if kept != listed:
             self.storage.write(AUTOSAVES, "\n".join(kept))
         self._autosaves = kept
@@ -749,7 +773,8 @@ class Tracker:
             saved = autosave_name(seed_hash)
             if self.seed_hash is None:
                 adopt, self._adopt_seed = self._adopt_seed, False
-                # The map has no seed, so it becomes this seed's map, unless this seed already has an autosave
+                # The map on screen has no seed, so it is assigned this seed. But if this seed already has an autosave,
+                # ask the user which of the two maps to use
                 if self._autosaving and not adopt and self.storage.exists(saved):
                     answer = await self.ui.ask(
                         "Saved map found",
@@ -762,7 +787,8 @@ class Tracker:
                     if answer == DISCONNECT:
                         return self._disconnect()
                     if answer == USE_SAVED and not self._swap_to(saved):
-                        # Carrying on would save the map on screen over the autosave
+                        # The swap failed. Disconnect: continuing would assign this seed to the map on screen, and the
+                        # next autosave would overwrite the seed's saved map with it
                         self.ui.warn(
                             "Saved map not opened",
                             "The map on screen could not be put away in its autosave, so it has been left on screen and "
@@ -821,7 +847,7 @@ class Tracker:
                 )
                 if answer != NEW_MAP:
                     return
-                # The user already confirmed, so seed_seen must not ask again
+                # The user has confirmed replacing the seed's saved map, so seed_seen must not ask about it again
                 adopt = True
             elif any(dungeon.model.edited for dungeon in self.maps.values()) or self.progress != Progress():
                 # Ask only if the map would be lost: it has no seed, or autosave is off
@@ -931,7 +957,7 @@ class Tracker:
         self.set_held(self.progress.items, self.progress.small_keys | {dungeon: keys})
 
     def click_big_key(self, dungeon: str, step: int) -> None:
-        """Toggles the key, whichever button was clicked."""
+        """Toggles the dungeon's big key. step is ignored: a click and a right click do the same."""
         self.set_held(self.progress.items ^ {BIG_KEYS[dungeon]}, self.progress.small_keys)
 
     def drops_left(self, tile: Tile) -> list[Drop]:
@@ -956,12 +982,13 @@ class Tracker:
         if tables != self.game_drops:
             self.game_drops = tables
             for name in COUNTED.values():
-                self.ui.option_changed(name)  # see can_set
+                self.ui.option_changed(name)  # can_set(name) changed
             self.ui.repaint_maps()
 
     @property
     def player_head(self) -> bytes | None:
-        """The player's head sprite for the mail held, in link_sprite.decode's format. None if no sprite was read."""
+        """The player's head sprite for the mail held, in link_sprite.decode's format. None if no sprite was read, or if
+        the sprite's head is fully transparent."""
         if not self._player_heads:
             return None
         items = self.progress.items
@@ -1092,7 +1119,7 @@ class Tracker:
             self.start_tracking(forced=True, device=self.device)
 
     def highlight_dungeon(self, name: str | None) -> None:
-        # Called on every reading, so the UI is only notified of a change
+        # sni_tracker.py calls this on every reading. The UI is notified only when the dungeon changes
         if name != self._player_dungeon:
             self._player_dungeon = name
             self.ui.highlight_dungeon(name)
@@ -1101,19 +1128,20 @@ class Tracker:
         self.ui.select_dungeon(name)
 
     def player_sprite_read(self, heads: list[bytes]) -> None:
-        """heads: the player's head sprite in each mail's palette, read from the ROM; see link_sprite.decode.
-        Not cleared when the map changes."""
+        """heads: the player's head sprite in the palettes of green, blue and red mail, read from the ROM; see
+        link_sprite.decode. They are stored until the next call: clearing the map or disconnecting does not reset them."""
         # Some sprites have a fully transparent head. The player is drawn as a cross for those
         self._player_heads = heads if any(heads[0][3::4]) else []
         self.ui.repaint_maps()
 
     def drop_checks_read(self, tables: Mapping[str, bytes]) -> None:
         """tables: the ROM's tables of which pots and enemies are checks, keyed as in seed_map.DROP_CHECK_READS.
-        Kept until the game disconnects."""
+        Stored in game_drops until the game disconnects."""
         self._set_game_drops(dict(tables))
 
     def checks_read(self, memory: Mapping[str, bytes]) -> None:
-        """memory: the game's tables of collected checks and items held, from the latest reading."""
+        """memory: the latest reading of the game's save data, as table name -> bytes, keyed as in
+        sni_tracker.check_addresses. It holds the flags of collected checks and the items held."""
 
         def word(table: str, room: int) -> int:
             return int.from_bytes(memory[table][room * 2 : room * 2 + 2], "little")
@@ -1154,8 +1182,8 @@ class Tracker:
 
     @property
     def seed_map_wanted(self) -> bool:
-        """Whether anything is waiting to be revealed. The auto-tracker checks this on each reading. If it is set, it
-        reads the seed's layout from the ROM and calls seed_map_read."""
+        """Whether any rooms or bosses are waiting to be revealed. sni_tracker.py checks this on each reading. When it
+        is True, sni_tracker.py reads the seed's layout from the ROM and calls seed_map_read."""
         return bool(self._rooms_for() or self._bosses_for())
 
     def seed_map_read(self, seed: SeedMap) -> None:

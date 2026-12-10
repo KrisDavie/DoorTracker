@@ -225,7 +225,7 @@ class Body(QWidget):
 class ItemsPanel(QWidget):
     def __init__(self, parent: QWidget, tracker: Tracker, toggled: Callable[[bool], None]):
         """tracker: the panel shows the items and small keys in its progress, and clicks change them.
-        toggled(open): called when the tab is clicked.
+        toggled(open): called when the tab is clicked. open is True if the panel is closed and should open.
         """
         super().__init__(parent)
         column = QVBoxLayout(self)

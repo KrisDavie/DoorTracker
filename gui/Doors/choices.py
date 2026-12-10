@@ -10,7 +10,7 @@ from gui.Doors.rooms import SUPERTILES, Tile
 
 Place = tuple[int, int]  # (row, column)
 
-# The door icon picker's rows. "Slash Door" is left out: Fighter Sword is used for it
+# The icon names in each row of the door icon picker. "Slash Door" is not offered: Fighter Sword marks a slash door
 ICON_ROWS = (
     ("Bomb Door", "Dash Door", "Trap Door", "Skull", "Checkmark", "Crossmark", "Peg Switch", "Blue Peg", "Orange Peg", "Drop"),
     ("Bow", "Blue Boomerang", "Red Boomerang", "Hookshot", "Bombs", "Mushroom", "Magic Powder", "Fire Rod", "Ice Rod", "Lamp"),
@@ -19,24 +19,28 @@ ICON_ROWS = (
     ("Fighter Sword", "Master Sword", "Tempered Sword", "Golden Sword", "Blue Shield", "Red Shield", "Mirror Shield", "Green Mail", "Blue Mail", "Red Mail"),
     ("Magic Upgrade (1/2)", "Magic Upgrade (1/4)"),
 )
-MOST_ENTRANCES = 4  # the most entrances any dungeon has
+MOST_ENTRANCES = 4  # the most entrances any dungeon has. ways_in puts REACHABLE in this column, after the entrances
 
 
 def ways_in(world: World) -> dict[str, int]:
-    """The picker's last row, shown below ICON_ROWS: icon -> column. The dungeon's entrances come first, then REACHABLE
-    in column MOST_ENTRANCES for every dungeon, and CHICKEN in the last column."""
+    """The last row of the door icon picker, below ICON_ROWS, as icon name -> column. The entrances in
+    dungeon_lobbies[world] take the columns from 0. REACHABLE is always in column MOST_ENTRANCES, and CHICKEN is in
+    the last column."""
     entrances = {name: column for column, name in enumerate(dungeon_lobbies[world])}
     return {**entrances, REACHABLE: MOST_ENTRANCES, CHICKEN: len(ICON_ROWS[0]) - 1}
 
 
 @dataclass(frozen=True)
 class TilePage:
-    """One dungeon's tab in the supertile picker."""
+    """One tab of the supertile picker: a dungeon, or "Other Lobby Tiles"."""
 
     dungeon: str
     title: str
-    layout: dict[Tile, Place]  # the dungeon's vanilla layout
-    others: dict[Tile, Place]  # the dungeon's other supertiles, in rows of the layout's width. Shown below the layout
+    # The supertiles of the dungeon's vanilla layout, each at its (row, column) in that layout
+    layout: dict[Tile, Place]
+    # The dungeon's supertiles that are in no vanilla layout. They are in a second grid, which has as many columns as
+    # layout and is filled row by row. The pickers draw it below layout
+    others: dict[Tile, Place]
 
 
 @cache

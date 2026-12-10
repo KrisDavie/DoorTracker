@@ -34,7 +34,8 @@ def test_nothing_is_drawn_on_a_part_that_stops_being_shown_when_the_player_turns
     guessed = Node(*tile, model.real_rooms.node("Mire Warping Pool ES").part)
     assert guessed != model.real_rooms.node(door)
     model.add_tile(tile, has_been_lit=True, player=point_in(model, tile, guessed.part))
-    # The guessed part has an icon, the vanilla trap door's. That kind of icon does not keep a part shown
+    # The guessed part is on the map and has an icon: the model marks the vanilla trap door. The test asserts below that
+    # this icon does not keep the part on the map once the player is known to be in another part
     assert guessed in model.pos and any(model.rooms.node(marked) == guessed for marked in model.special_doors)
 
     model.arrive(door)

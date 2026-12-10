@@ -17,7 +17,8 @@ def app():
 
 @pytest.fixture
 def open_window(app):
-    """Opens the tracker's main window, not connected to SNI. It keeps its files in the folder given, or in memory."""
+    """Yields open_window(folder=None, size="medium"), which opens a MainWindow that is not connected to SNI. The
+    window stores its files in folder, or in memory if folder is None. Every opened window is closed after the test."""
     import DoorsTracker
     from gui.files import FileStorage
     from support import MemoryStorage

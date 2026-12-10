@@ -11,7 +11,7 @@ from gui.Doors.randomizer import FOLDER
 PICTURES = FOLDER / "data" / "itemgfx"  # the randomizer's item pictures, 32 pixels high
 # Pictures the randomizer does not have: name -> file. From CodeTracker (data/attic/LICENSE)
 OWN_PICTURES = {name: Path(__file__).parent.parent.parent / "data" / "attic" / f"{name}.png" for name in ("attic", "attic-opened")}
-# item -> picture name, where they differ
+# item -> picture name, for the items whose picture is not named after the item
 PICTURE_NAMES = {
     "Blue Boomerang": "Boomerang",
     "Bombs": "Bomb",
@@ -36,16 +36,23 @@ class Slot:
     """One cell of the panel, and the items it can show."""
 
     items: tuple[str, ...]
-    together: bool = False  # the two items are independent and can both be held. Otherwise each item upgrades the one before
-    start: str | None = None  # picture shown, lit, when none of the items is held: what the player starts with
-    empty: str | None = None  # picture shown, greyed out, when none of the items is held. Defaults to the first item's
-    counted: bool = False  # the items are copies of one item (bottles): the number held is drawn on the picture
+    # True: the slot has two independent items, and either or both can be held.
+    # False: items is an upgrade chain, in which holding one item means holding all the items before it
+    together: bool = False
+    # An item that the player has from the start and that is not in items (Green Mail). Its picture is shown lit while
+    # none of items is held
+    start: str | None = None
+    # Picture shown greyed out while none of items is held. None: the first item's picture is used
+    empty: str | None = None
+    # True: items are interchangeable copies of one item (the bottles). The slot shows one picture, with the number held
+    # drawn on it
+    counted: bool = False
 
 
 @dataclass(frozen=True)
 class SlotContents:
     pictures: list[str]  # picture names: two if both items of a together slot are held, otherwise one
-    lit: bool  # False: greyed out
+    lit: bool  # False: the pictures are drawn greyed out
     count: int  # number drawn on the picture. 0 for no number
     tip: str
 
@@ -54,7 +61,8 @@ def one(item: str) -> Slot:
     return Slot((item,))
 
 
-# MENU is the item grid of the game's menu. ABILITIES, UPGRADES and EQUIPMENT are the menu's other sections
+# MENU holds the slots of the item grid in the game's menu, one list per row. ABILITIES, UPGRADES and EQUIPMENT hold the
+# slots of the menu's other sections
 MENU = [
     [one("Bow"), Slot(("Blue Boomerang", "Red Boomerang"), together=True), one("Hookshot"), one("Bombs"), Slot(("Mushroom", "Magic Powder"), together=True)],
     [one("Fire Rod"), one("Ice Rod"), one("Bombos"), one("Ether"), one("Quake")],
@@ -69,16 +77,18 @@ EQUIPMENT = [
     Slot(("Blue Mail", "Red Mail"), start="Green Mail"),
 ]
 SLOTS = [slot for row in (*MENU, ABILITIES, EQUIPMENT, UPGRADES) for slot in row]
-# Events, not items. Shown under the upgrades
+# Slots for events the player has triggered, which are tracked like items. Not in SLOTS. Drawn below UPGRADES, in the
+# same column
 DONE = [one(OPEN_FLOODGATE), Slot((SHINING_LIGHT,), empty="attic"), one(ZELDA_DELIVERED)]
-# (slot, (row, column)) for every slot. MENU is on the left, followed by one column each for ABILITIES, EQUIPMENT, and
-# UPGRADES with DONE
+# (slot, (row, column)) for every slot in SLOTS and DONE. MENU's rows are on the left. To their right are three columns:
+# ABILITIES, then EQUIPMENT, then UPGRADES followed by DONE
 PLACES = [
     *((slot, (row, column)) for row, slots in enumerate(MENU) for column, slot in enumerate(slots)),
     *((slot, (row, len(MENU[0]) + place)) for place, slots in enumerate((ABILITIES, EQUIPMENT, [*UPGRADES, *DONE])) for row, slot in enumerate(slots)),
 ]
-HEARTS_PLACE = (len(EQUIPMENT), len(MENU[0]) + 1)  # the heart count's cell, under the equipment
-# The items in SLOTS. A counted slot's items share one picture, so only its first item is listed
+HEARTS_PLACE = (len(EQUIPMENT), len(MENU[0]) + 1)  # (row, column) of the heart count's cell, below the EQUIPMENT column
+# The items that pictures.icon makes a 16x16 icon for: each slot's start and its items. A counted slot's items share
+# one picture, so only its first item is listed
 ITEMS =[item for slot in SLOTS for item in (*([slot.start] if slot.start else []), *(slot.items[:1] if slot.counted else slot.items))]
 # dungeon -> its label in the keys row, in tab order
 SHORT_NAMES = {
@@ -109,8 +119,8 @@ def is_shown(slot: Slot, mode: str) -> bool:
 
 
 def slot_contents(slot: Slot, held: frozenset[str]) -> SlotContents:
-    """What a slot shows, given the items held: the highest held item, or every held item of a together slot.
-    With none held: slot.start, else slot.empty, else the first item's picture."""
+    """What a slot shows, given the items held. A together slot shows every held item. Any other slot shows the last
+    held item of slot.items. If none is held, the picture is slot.start, else slot.empty, else the first item's."""
     held_items = [item for item in slot.items if item in held]
     shown = held_items if slot.together else held_items[-1:]
     return SlotContents(
@@ -126,7 +136,8 @@ def states(slot: Slot) -> list[frozenset[str]]:
     if slot.together:
         first, second = slot.items
         return [frozenset(), frozenset({first}), frozenset({second}), frozenset({first, second})]
-    # Holding an upgrade includes the items before it. logic.items_held reports them the same way
+    # An upgrade chain: each state holds an item together with every item before it. logic.items_held reports the game's
+    # items the same way
     return [frozenset(slot.items[:count]) for count in range(len(slot.items) + 1)]
 
 

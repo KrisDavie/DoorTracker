@@ -56,7 +56,8 @@ def build_python() -> None:
         # Native extensions are built for this machine and cannot load in the browser. The packages work without them
         for file in [*Path(folder).rglob("*.pyd"), *Path(folder).rglob("*.so")]:
             file.unlink()
-        # Precompile, so that the browser does not have to. CHECKED_HASH validates a .pyc by its source's hash, not its mtime
+        # Precompile, so that the browser does not have to. With CHECKED_HASH, Python validates a .pyc against a hash
+        # of its source. The default check compares the source's mtime, which is not preserved when the zip is unpacked
         compileall.compile_dir(folder, quiet=1, stripdir=folder, invalidation_mode=PycInvalidationMode.CHECKED_HASH)
         shutil.make_archive(str(DIST / "python"), "zip", folder)
 

@@ -92,10 +92,14 @@ addEventListener("contextmenu", (event) => { if (!event.target.closest("a")) eve
 
 // ---------------------------------------------------------------- panels
 
-const controls = {}; // name -> {input, show(value)}. input is the element to disable
+// name -> {input, show}. input is the control's element, which page.js disables. show(value) displays a value in it.
+// The entries for a Dropdown and for a refresh button have no show
+const controls = {};
 
 function buildPanels(panels, settings, changed, actions) {
-  // changed(name, value): called when the user changes a setting's control. actions: button name -> handler
+  // changed(name, value): called when the user changes a setting's control.
+  // actions: name -> handler. A button's handler takes no argument. A TickBox's takes its checked state, and a
+  // Dropdown's takes its value
   const button = (name, label, properties) => element("button", { textContent: label, onclick: () => actions[name](), ...properties });
   const buildRow = (row) => {
     if (row.kind === "Buttons") return [element("div", { className: "row wide" }, ...row.buttons.map(([name, label]) => button(name, label)))];
@@ -143,7 +147,7 @@ function buildPanels(panels, settings, changed, actions) {
     const tab = element("button", { ariaExpanded: "false" }, name);
     if (name === "Tracking") tab.append(element("span", { id: "light" }));
     tab.onclick = () => {
-      // One panel is open at a time
+      // Opening a panel closes the others
       const opening = body.hidden;
       for (const other of document.querySelectorAll(".panel")) other.hidden = true;
       for (const other of $("panel-tabs").children) other.ariaExpanded = "false";
@@ -184,6 +188,7 @@ const inRows = (choices, across) => choices.map((choice, place) => ({ ...choice,
 // Shows a picture picker. Returns a promise of the clicked choice's value, or null if the picker is closed.
 // pages: [{title, groups}]. With more than one page, each gets a tab. first: index of the page shown first
 // groups: lists of choices, each list in its own grid. A choice is {value, title, row, column, picture or text, taken}
+// size: side of a choice's button, in CSS pixels. pixels: false to scale the pictures smoothly instead of as pixel art
 function pickPicture(title, pages, size, { first = 0, pixels = true } = {}) {
   const dialog = $("picker"), tabs = dialog.querySelector(".picker-tabs");
   let picked = null;

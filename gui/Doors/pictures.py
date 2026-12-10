@@ -23,7 +23,8 @@ def _read(path: Path) -> Image.Image:
 
 
 def room(whole: Image.Image, tile: Tile, trimmed: bool = False) -> Image.Image:
-    """A supertile's picture, cropped from the EG map picture. trimmed: with its dead rooms painted over."""
+    """A supertile's picture, cropped from whole, the EG map picture. trimmed: paint over the supertile's dead rooms
+    with its background colour."""
     x, y = tile
     picture = whole.crop((x * SUPERTILE, y * SUPERTILE, (x + 1) * SUPERTILE, (y + 1) * SUPERTILE)).convert("RGB")
     if trimmed and has_dead_rooms(tile):
@@ -45,7 +46,8 @@ def icon(name: str) -> Image.Image | None:
     if name == POT:
         return _read(POT_PATH).copy()
     if name in items.ITEMS or name == CHICKEN:
-        # Item pictures are twice the game's size. Halve them and put them on black, to match the sheet's icons
+        # Item pictures are twice the game's size. Halve them and put them on a black square, to match the icons
+        # cropped from the icon sheet below
         whole = item(items.PICTURE_NAMES.get(name, name))
         half = whole.resize((whole.width // 2, whole.height // 2), Image.Resampling.NEAREST)
         picture = Image.new("RGBA", (ICON, ICON), "black")

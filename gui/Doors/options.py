@@ -19,7 +19,8 @@ class Option:
     label: str
     tip: str = ""
     choices: tuple[tuple[str, str], ...] = ()  # (value, label) pairs
-    slider: tuple[int, int, int] | None = None  # (min, max, steps per unit). The slider's position is value * steps
+    # (min position, max position, steps per unit). The slider's position is the setting's value * steps per unit
+    slider: tuple[int, int, int] | None = None
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,7 @@ SHOW_REPULSION_TIP = (
     "Dashed: the circles of Circles repulsion. They carry the slider's reach, and the rooms only push at close range.\n"
     "Hatched: a pinned block, which pushes but is not moved."
 )
-# panel name -> its columns, each a list of (heading, rows)
+# panel name -> the panel's columns. A column is a list of sections, each (heading, rows)
 PANELS: dict[str, list[list[tuple[str, list[Row]]]]] = {
     "Seed": [
         [
@@ -174,10 +175,10 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "dead_end_pull": 2.5,
     "repulsion": "rooms",
     "show_repulsion": False,
-    # The Seed panel. A tracker file also saves these, and loading one overrides them
+    # The Seed panel's settings. A tracker file saves them too, and loading a tracker file overwrites them
     **seed_settings.DEFAULTS,
     # The Tracking panel
-    "tracking": True,  # the checkbox, not whether auto-tracking is connected
+    "tracking": True,  # the Auto-tracking checkbox. Tracker.connected says whether a game is connected
     "device": None,  # the device the user last picked
     "map_reveals": False,
     "compass_reveals": False,
@@ -218,14 +219,15 @@ def right_kind(name: str, value: Any) -> bool:
     if isinstance(default, str):
         return value in [choice for choice, _label in OPTIONS[name].choices]
     if isinstance(default, float):
-        # yaml also reads .nan and .inf as numbers
+        # isfinite rejects .nan and .inf, which yaml parses as floats
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
-    # A setting that defaults to None holds a string
+    # The settings that default to None (tab, window, device) hold a string once they are set
     return value is None or isinstance(value, str)
 
 
 def parse_settings(text: str) -> dict[str, Any]:
-    """Parse a settings file. Raises if it is not a mapping or a value is invalid."""
+    """Parse the text of a settings file. Keys that are not settings are dropped. Raises if the text is not YAML, is
+    not a mapping, or has a value of the wrong type for its setting."""
     saved = yaml.safe_load(text)
     if not isinstance(saved, dict):
         raise ValueError("not a list of settings")

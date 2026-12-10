@@ -43,7 +43,8 @@ class Picker(QDialog):
             button.setIconSize(QSize(side, side))
             button.setToolTip(name.replace("_", " "))
         button.setEnabled(not taken)
-        # Connected to a method, not a lambda: a lambda that captures a widget keeps it alive after it closes
+        # _pick reads the name from the clicked button's objectName. clicked is not connected to a lambda holding the
+        # name, because a lambda that captures a widget keeps it alive after it closes
         button.setObjectName(name)
         button.clicked.connect(self._pick)
         return button
@@ -89,14 +90,14 @@ class EnemyPicker(Picker):
 
 
 class EgPicker(QDialog):
-    """Pick a supertile to add. Each dungeon's tab is its vanilla layout, with its other supertiles underneath."""
+    """Pick a supertile to add. Each tab shows one choices.TilePage: its layout grid, with its others grid below."""
 
     def __init__(self, parent, assets, dungeon, unavailable):
         """dungeon: the tab to show first. unavailable: supertiles whose buttons are disabled."""
         super().__init__(parent)
         self.setWindowTitle("Add supertile")
         self.choice = None
-        self.buttons = {}  # by supertile
+        self.buttons = {}  # tile -> its button
         tabs = QTabWidget()
         layout = QVBoxLayout(self)
         layout.addWidget(tabs)
