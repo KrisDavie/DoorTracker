@@ -28,15 +28,18 @@ VANILLA = [*default_door_connections, *spiral_staircases, *straight_staircases, 
 
 
 class FakeUI:
-    """A tracker's UI that shows nothing. Questions get the answers given, in order."""
+    """A tracker's UI that shows nothing. Questions get the answers given, in order, and the pickers and menus the
+    picks given."""
 
     tracker: Tracker
 
-    def __init__(self, *answers):
+    def __init__(self, *answers, picks=()):
         self.answers = list(answers)
         self.asked = []  # titles of the questions
         self.warnings = []  # titles
         self.save_delay = None  # seconds until the save that is waiting
+        self.picks = list(picks)
+        self.offered = []  # what was picked from: the picker's name, or the menu's entries
 
     async def ask(self, title, text, *answers, warning=False):
         self.asked.append(title)
@@ -46,6 +49,27 @@ class FakeUI:
 
     def warn(self, title, text):
         self.warnings.append(title)
+
+    def _pick(self, offered):
+        self.offered.append(offered)
+        return self.picks.pop(0)
+
+    async def pick_icon(self, dungeon):
+        return self._pick("icon")
+
+    async def pick_boss(self):
+        return self._pick("boss")
+
+    async def pick_enemy(self):
+        return self._pick("enemy")
+
+    async def pick_tile(self, dungeon):
+        return self._pick("tile")
+
+    async def menu(self, *entries):
+        picked = self._pick(entries)
+        assert picked is None or picked in entries
+        return picked
 
     def select_dungeon(self, dungeon):
         self.tracker.show(dungeon)
@@ -90,9 +114,9 @@ class MemoryStorage(dict):
         return name
 
 
-def new_tracker(storage=None, answers=()):
+def new_tracker(storage=None, answers=(), picks=()):
     """A tracker with a FakeUI. It does not autosave until start_autosave is called."""
-    ui = FakeUI(*answers)
+    ui = FakeUI(*answers, picks=picks)
     ui.tracker = Tracker(ui, MemoryStorage() if storage is None else storage, argparse.Namespace(port=0, debug=False))
     return ui.tracker
 

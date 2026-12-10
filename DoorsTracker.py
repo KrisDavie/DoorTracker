@@ -9,13 +9,13 @@ import contextlib
 import signal
 import sys
 import traceback
-from collections.abc import Container, Coroutine
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any, TypeVar
 
 from PIL import Image
 from PySide6.QtCore import QByteArray, QPointF, QSize, QStandardPaths, Qt, QTimer
-from PySide6.QtGui import QAction, QColor, QIcon, QImage, QKeySequence, QPainter, QPalette, QPixmap, QPolygonF
+from PySide6.QtGui import QAction, QColor, QCursor, QIcon, QImage, QKeySequence, QPainter, QPalette, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
@@ -23,13 +23,13 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
 
-from data.worlds_data import World
 from gui import files
 from gui.Doors import link_sprite, rooms
 from gui.Doors.options import AI_DISCLOSURE, CREDITS, OPTIONS
@@ -269,22 +269,30 @@ class MainWindow(QMainWindow):
     def warn(self, title: str, text: str) -> None:
         QMessageBox.warning(self, title, text)
 
-    def pick_icon(self, world: World, taken: Container[str]) -> str | None:
-        """taken: the entrances the map already has."""
-        dialog = IconPicker(self, self.assets, world, taken)
+    # The pickers and the menu block until one is closed, as ask does
+
+    async def pick_icon(self, dungeon: DungeonMap) -> str | None:
+        dialog = IconPicker(self, self.assets, dungeon.model.tab_world, dungeon.entrances_taken())
         return dialog.choice if dialog.exec() else None
 
-    def pick_boss(self) -> str | None:
+    async def pick_boss(self) -> str | None:
         dialog = BossPicker(self, self.assets)
         return dialog.choice if dialog.exec() else None
 
-    def pick_enemy(self) -> str | None:
+    async def pick_enemy(self) -> str | None:
         dialog = EnemyPicker(self, self.assets)
         return dialog.choice if dialog.exec() else None
 
-    def pick_eg_tile(self, dungeon: DungeonMap) -> rooms.Tile | None:
+    async def pick_tile(self, dungeon: DungeonMap) -> rooms.Tile | None:
         dialog = EgPicker(self, self.assets, dungeon.name, dungeon.unavailable_tiles())
         return dialog.choice if dialog.exec() else None
+
+    async def menu(self, *entries: str) -> str | None:
+        menu = QMenu(self)
+        actions = {menu.addAction(entry): entry for entry in entries}
+        chosen = menu.exec(QCursor.pos())
+        menu.deleteLater()
+        return actions.get(chosen) if chosen is not None else None
 
     # ----------------------------------------------- showing what the tracker changed
 

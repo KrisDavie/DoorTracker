@@ -84,6 +84,17 @@ class UI(Protocol):
 
     def warn(self, title: str, text: str) -> None: ...
 
+    # Each returns what was picked, or None if nothing was
+    async def pick_icon(self, dungeon: "DungeonMap") -> str | None: ...  # to put on a door of this map
+
+    async def pick_boss(self) -> str | None: ...
+
+    async def pick_enemy(self) -> str | None: ...  # a kind of enemy
+
+    async def pick_tile(self, dungeon: "DungeonMap") -> Tile | None: ...  # a supertile to add to this map
+
+    async def menu(self, *entries: str) -> str | None: ...  # at the mouse
+
     def option_changed(self, name: str) -> None: ...  # a setting, or whether it can be set
 
     def autosave_changed(self) -> None: ...  # autosave_on

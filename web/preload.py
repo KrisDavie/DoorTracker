@@ -9,6 +9,7 @@ grpc_web.install()
 
 import gui.Doors.choices  # noqa: E402, F401
 import gui.Doors.hover  # noqa: E402, F401
+import gui.Doors.mouse  # noqa: E402, F401
 import gui.Doors.tracker  # noqa: E402, F401
 from ALttPDoorRandomizer.source.enemizer.DamageTables import DamageTable  # noqa: E402
 

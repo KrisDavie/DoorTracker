@@ -17,11 +17,12 @@ from pyodide.ffi import JsException
 # page.js has imported preload.py, which the tracker cannot be imported without
 from data.doors_sprite_data import REACHABLE
 from data.room_bounds import room_bounds
-from gui.Doors import drawing, hover, items, style
+from gui.Doors import drawing, hover, items, mouse, style
 from gui.Doors.bosses import BOSSES
 from gui.Doors.choices import ICON_ROWS, tile_pages, ways_in
-from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, CheckSpot, Edge, GraphModel, Link
+from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, CheckSpot, Edge, GraphModel
 from gui.Doors.kill_rooms import NA, PICKS
+from gui.Doors.mouse import Hit
 from gui.Doors.logic import BIG_KEYS, hearts_held
 from gui.Doors.options import AI_DISCLOSURE, CREDITS, PANELS
 from gui.Doors.rooms import DUNGEON_BACKGROUNDS, WHOLE, EdgeKind, Node, Tile, entrance_only, supertile
@@ -29,6 +30,7 @@ from gui.Doors.tracker import BLOCK_OPTIONS, DungeonMap, Tracker
 from pictures import icon_path, item_path
 
 SNI_PORT = 8190  # SNI's gRPC-web port
+LEFT_BUTTON, MIDDLE_BUTTON, RIGHT_BUTTON = 0, 1, 2  # as a browser numbers them
 COUNT_PICTURES = {"enemy": icon_path("Skull"), "pot": icon_path("Pot")}
 
 
@@ -76,6 +78,7 @@ class Page:
         self.nodes: list[Node] = []  # the shown map's, in the order page.js has them
         self.edges: list[Edge] = []
         self._save: asyncio.TimerHandle | None = None
+        self._press: mouse.Press | None = None
         # A browser can ask the user before it lets a site reach SNI, so not on a first visit
         self.tracker = Tracker(self, BrowserStorage(), argparse.Namespace(port=SNI_PORT, debug=False), track_by_default=False)
 
@@ -95,6 +98,27 @@ class Page:
 
     def warn(self, title: str, text: str) -> None:
         js_page.warn(title, text)
+
+    # These are given JavaScript's null when nothing is picked, which is not None, so "or None"
+
+    async def pick_icon(self, dungeon: DungeonMap) -> str | None:
+        return await js_page.pickIcon(self._ways_in(dungeon)) or None
+
+    async def pick_boss(self) -> str | None:
+        return await js_page.pickBoss() or None
+
+    async def pick_enemy(self) -> str | None:
+        return await js_page.pickEnemy() or None
+
+    async def pick_tile(self, dungeon: DungeonMap) -> Tile | None:
+        picked = await js_page.pickTile(dungeon.name, json.dumps(list(dungeon.unavailable_tiles())))
+        if not picked:
+            return None
+        column, row = json.loads(picked)
+        return column, row
+
+    async def menu(self, *entries: str) -> str | None:
+        return await js_page.showMenu(json.dumps(entries)) or None
 
     def option_changed(self, name: str) -> None:
         js_page.showOption(name, json.dumps(self.tracker.settings[name]), self.tracker.can_set(name))
@@ -251,7 +275,6 @@ class Page:
                 "bowed": line.bowed,
                 "arrow": None if line.one_way is None else "a" if line.one_way == (line.edge.b, line.edge.a) else "b",
                 "text": hover.edge_text(model, line.edge),
-                "tracked": line.edge.link is not None,
             }
             for line in lines
         ]
@@ -307,7 +330,6 @@ class Page:
             "text": hover.node_text(model, node),
             "pinned": node in model.fixed,
             "keptExpanded": node in model.kept_expanded,
-            "removable": self.map.can_remove(node.tile),
             "checks": [self._check(check) for check in model.check_spots(node)] if settings["show_checks"] else [],
             "doors": doors,
             "plates": self._plates(node),
@@ -378,22 +400,58 @@ class Page:
     def bounds(self) -> str:
         return json.dumps(self.model.bounds())
 
-    def ways_in(self) -> str:
+    def _ways_in(self, dungeon: DungeonMap) -> str:
         """The icons under the others that can be put on a door: the dungeon's entrances among them."""
-        taken = self.map.entrances_taken()
-        return json.dumps([icon_choice(name, 0, column, name in taken) for name, column in ways_in(self.model.tab_world).items()])
+        taken = dungeon.entrances_taken()
+        return json.dumps([icon_choice(name, 0, column, name in taken) for name, column in ways_in(dungeon.model.tab_world).items()])
 
-    def unavailable_tiles(self) -> str:
-        return json.dumps(list(self.map.unavailable_tiles()))
+    # ------------------------------------------------------------ the mouse, on the shown map
+    # What each click does is decided in gui/Doors/mouse.py. page.js passes what hitAt found under the mouse, as JSON:
+    # at most one of icon, door, link, boss, enemy and check, and the number of the room it is on, if any. Rooms and
+    # links are by their numbers in scene, which are only good until the map next changes
 
-    # What page.js passes to the shown DungeonMap's methods. It has rooms and links by their numbers in scene, which
-    # are only good until the map next changes
+    def _hit(self, found_json: str) -> tuple[Hit, Node | None]:
+        """What was found, and the room under it."""
+        found = json.loads(found_json)
+        node = self.nodes[found["room"]] if "room" in found else None
+        if "icon" in found:
+            return Hit(icon=found["icon"]), node
+        if "door" in found:
+            return Hit(door=found["door"]), node
+        if "link" in found:
+            return Hit(edge=self.edges[found["link"]]), node
+        if "boss" in found:
+            return Hit(node=node, boss=(found["boss"][0], found["boss"][1])), node
+        if "enemy" in found:
+            return Hit(node=node, enemy=(found["enemy"][0], found["enemy"][1])), node
+        if "check" in found:
+            return Hit(node=node, check=found["check"]), node
+        return Hit(node=node), node
 
-    def node(self, number: int) -> Node:
-        return self.nodes[number]
+    def press(self, found: str) -> None:
+        """A button went down on what was found. What it does is done when it is let go, on the map it went down on."""
+        hit, room_under = self._hit(found)
+        self._press = mouse.Press(self.map, hit, room_under)
 
-    def link(self, number: int) -> Link | None:
-        return self.edges[number].link
+    def drag(self, dx: float, dy: float) -> bool:
+        """The left button was moved this far across the map. False if it is the view that should move."""
+        return self._press is not None and self._press.drag(dx, dy)
 
-    def tile(self, column: int, row: int) -> Tile:
-        return column, row
+    async def release(self, clicked: int | None, x: float, y: float) -> str | None:
+        """clicked: the button, if this ends a click of it; None if the press was dragged, or ended by another
+        button. x, y: where on the map. Returns mouse.FIT or mouse.RELAYOUT, for page.js to do."""
+        press, self._press = self._press, None
+        if press is None:
+            return None
+        await press.release(clicked == LEFT_BUTTON)
+        if clicked == MIDDLE_BUTTON:
+            mouse.middle_click(press.dungeon, press.hit)
+        elif clicked == RIGHT_BUTTON:
+            return await mouse.right_click(press.dungeon, press.hit, x, y)
+        return None
+
+    def ctrl_click(self, found: str) -> None:
+        mouse.ctrl_click(self.map, *self._hit(found))
+
+    async def double_click(self, found: str, x: float, y: float) -> None:
+        await mouse.double_click(self.map, self._hit(found)[0], x, y)

@@ -230,8 +230,13 @@ def test_an_enemy_is_named_on_hover_and_its_kind_picked_by_clicking(window, app,
 
     page.set_hover(page.hit_at(At(on_it)))
     assert page.status.text() == f"{ROOM}: ?"
+    async def pick_enemy():
+        asked.append(True)
+        return NA
+
     # A click picks its kind, and a right click goes back to not known
-    monkeypatch.setattr(window, "pick_enemy", lambda: NA)
+    asked = []
+    monkeypatch.setattr(window, "pick_enemy", pick_enemy)
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=on_it)
     assert page.model.enemies == {(ROOM, RED): NA}
     page.set_hover(page.hit_at(At(on_it)))
@@ -244,8 +249,7 @@ def test_an_enemy_is_named_on_hover_and_its_kind_picked_by_clicking(window, app,
     window.tracker.set_option("enemy_shuffle", False)
     page.set_hover(page.hit_at(At(on_it)))
     assert page.status.text() == f"{ROOM}: RedEyegoreMimic"
-    asked = []
-    monkeypatch.setattr(window, "pick_enemy", lambda: asked.append(True))
+    asked.clear()
     QTest.mouseClick(viewport, Qt.MouseButton.LeftButton, pos=on_it)
     QTest.mouseClick(viewport, Qt.MouseButton.RightButton, pos=on_it)
     assert not asked and page.model.enemies == {(ROOM, RED): "Stalfos"}

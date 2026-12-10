@@ -6,7 +6,6 @@ import contextlib
 import math
 import time
 from collections import deque
-from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from PIL import Image
@@ -34,7 +33,6 @@ from PySide6.QtWidgets import (
     QGraphicsPolygonItem,
     QGraphicsScene,
     QGraphicsView,
-    QMenu,
     QToolTip,
     QVBoxLayout,
     QWidget,
@@ -42,11 +40,12 @@ from PySide6.QtWidgets import (
 
 from data.doors_sprite_data import ITEM_SHEET_PATH, POT_PATH, REACHABLE
 from data.room_bounds import room_bounds
-from gui.Doors import bosses, drawing, hover, kill_rooms
+from gui.Doors import bosses, drawing, hover, kill_rooms, mouse
 from gui.Doors.drawing import BOSS_SIZE, COUNT_SIZE, KEY_PICTURES
-from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, Edge, EnemySpot, GraphModel
+from gui.Doors.mouse import Hit
+from gui.Doors.graph_model import CHECK_SIZE, ENEMY_SIZE, THUMB, EnemySpot, GraphModel
 from gui.Doors.items import ITEMS, PICTURE_NAMES
-from gui.Doors.rooms import DUNGEON_BACKGROUNDS, EdgeKind, Node, Tile, entrance_only, supertile
+from gui.Doors.rooms import DUNGEON_BACKGROUNDS, EdgeKind, Node, Tile, supertile
 from gui.Doors.style import BACKGROUND, DOOR_RADIUS, DOOR_SELECTED, DOOR_STYLES, EDGE_FADED, OUTLINE, PLAYER, dungeon_colour, lighten
 from gui.qt.items_panel import ItemsPanel, picture
 
@@ -65,30 +64,6 @@ TIP_DELAY = 400  # ms the mouse stays on a count before what it counts pops up
 # A room this close to where it is drawn is not redrawn: under half a pixel at full zoom. A settled map still
 # shifts by less than this on every solver step, which would otherwise redraw everything
 STILL = 0.1
-
-
-@dataclass(frozen=True)
-class Hit:
-    """What is under the mouse. One of the first four is set, or none over the background."""
-
-    node: Node | None = None  # a room card
-    door: str | None = None  # a door dot
-    icon: str | None = None  # an icon, by the door it is on
-    edge: Edge | None = None  # a line between doors
-    check: str | None = None  # a check's square, with the node it is on
-    boss: Tile | None = None  # a boss room's boss, with the node it is on
-    enemy: tuple[str, int] | None = None  # one of a kill room's enemies: (room, its number), with the node it is on
-    count: str | None = None  # a room's count of "pot" or of "enemy", with the node it is on
-
-
-@dataclass
-class Press:
-    """A left button press, until the button is released."""
-
-    hit: Hit
-    pos: QPointF  # last mouse position, in view pixels
-    node: Node | None = None  # what dragging moves; None pans the view
-    moved: bool = False
 
 
 @contextlib.contextmanager
@@ -935,7 +910,8 @@ class GraphPage(QWidget):
         self._tip_timer.setInterval(TIP_DELAY)
         self._tip_timer.timeout.connect(self._show_tip)
         self._focus: Node | None = None  # hovered room; links not touching it are faded
-        self._press: Press | None = None
+        self._press: mouse.Press | None = None  # of the left button
+        self._press_at = QPointF()  # where the mouse last was while it is held, in view pixels
         self._rooms: dict[Node, RoomItem] = {}
         self._doors: dict[Node, DoorsItem] = {}
         self._labels: dict[Node, LabelItem] = {}
@@ -1212,7 +1188,8 @@ class GraphPage(QWidget):
         return None
 
     def hit_at(self, event) -> Hit:
-        """What is under the mouse. A door dot wins over anything but an icon."""
+        """What is under the mouse: what is drawn on top there. A door dot is drawn over a link's end, and an icon over
+        its door; what is on a room is drawn over a link across it."""
         view_pos = event.position().toPoint()
         # The item under the mouse, or the nearest parent of it, that says what it is
         item = self.view.itemAt(view_pos)
@@ -1226,68 +1203,48 @@ class GraphPage(QWidget):
             door = self.door_at(scene_pos)
             if door is not None:
                 return Hit(door=door)
-        if hit.node is not None and hit.node in self._doors:
-            # Check squares are not separate items either
-            x, y = self.model.pos[hit.node]
-            # An enemy before a check: far out, a check is clicked from further off than its square reaches
-            for enemy in self._doors[hit.node].enemies:
+        # Check squares and plates are not separate items either
+        node = hit.node if hit.edge is None else self.node_at(scene_pos)
+        if node is not None and node in self._doors:
+            x, y = self.model.pos[node]
+            # A plate before a check, as it is drawn over one. Far out, a check is clicked from further off than its
+            # square reaches
+            for enemy in self._doors[node].enemies:
                 if abs(scene_pos.x() - x - enemy.x) <= ENEMY_SIZE / 2 and abs(scene_pos.y() - y - enemy.y) <= ENEMY_SIZE / 2:
-                    return Hit(node=hit.node, enemy=(enemy.room, enemy.number))
-            reach = max(CHECK_SIZE / 2, 5 / self.view.zoom())
-            for check in self._doors[hit.node].checks:
-                if abs(scene_pos.x() - x - check.x) <= reach and abs(scene_pos.y() - y - check.y) <= reach:
-                    return Hit(node=hit.node, check=check.name)
-            for boss in self._doors[hit.node].bosses:
+                    return Hit(node=node, enemy=(enemy.room, enemy.number))
+            for boss in self._doors[node].bosses:
                 if abs(scene_pos.x() - x - boss.x) <= BOSS_SIZE / 2 and abs(scene_pos.y() - y - boss.y) <= BOSS_SIZE / 2:
-                    return Hit(node=hit.node, boss=boss.tile)
-            for count, box in self._doors[hit.node].counts():
+                    return Hit(node=node, boss=boss.tile)
+            reach = max(CHECK_SIZE / 2, 5 / self.view.zoom())
+            for check in self._doors[node].checks:
+                if abs(scene_pos.x() - x - check.x) <= reach and abs(scene_pos.y() - y - check.y) <= reach:
+                    return Hit(node=node, check=check.name)
+            for count, box in self._doors[node].counts():
                 if box.contains(scene_pos.x() - x, scene_pos.y() - y):
-                    return Hit(node=hit.node, count=count.kind)
+                    return Hit(node=node, count=count.kind)
         return hit
 
     # ------------------------------------------------------------------- mouse
+    # What each click does is decided in gui/Doors/mouse.py
 
     def on_press(self, event):
         self.view.setFocus()
         hit = self.hit_at(event)
         scene_pos = self.view.mapToScene(event.position().toPoint())
         if event.button() == Qt.MouseButton.RightButton:
-            self._context(event, hit, scene_pos)
-            return
-        if event.button() == Qt.MouseButton.MiddleButton:
-            if hit.node is not None:
-                self.dungeon.toggle_expanded(hit.node)
-            return
-        if event.button() != Qt.MouseButton.LeftButton:
-            return
-        node = self._node_of(hit, scene_pos)
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
-            if node is not None:
-                self.dungeon.toggle_pinned(node)
-            return
-        self._press = Press(hit, event.position(), node)
-
-    def _node_of(self, hit: Hit, scene_pos: QPointF) -> Node | None:
-        """The node a press on this would pin or drag; None for the background or a link in open space."""
-        if hit.node is not None:
-            return hit.node
-        door = hit.door or hit.icon
-        if door is not None:
-            return self.model.rooms.node(door)
-        if hit.edge is not None:
-            # A link over a room acts on that room
-            return self.node_at(scene_pos) or (self.model.rooms.node(hit.edge.a) if self._within_block(hit.edge) else None)
-        return None
-
-    def _door_of(self, hit: Hit) -> str | None:
-        """The door that a left click on this is a click on. An annotation covers its door; an entrance's icon does not."""
-        if hit.icon is not None and hit.icon not in self.model.lobby_door_names():
-            return hit.icon
-        return hit.door
-
-    def _within_block(self, edge: Edge) -> bool:
-        """True for an edge that does not leave its block: a joined link, or both ends on one node."""
-        return edge.link in self.model.blocks.joined or self.model.rooms.node(edge.a) == self.model.rooms.node(edge.b)
+            picked = self.top.run(mouse.right_click(self.dungeon, hit, scene_pos.x(), scene_pos.y()))
+            if picked == mouse.FIT:
+                self.fit_view()
+            elif picked == mouse.RELAYOUT:
+                self.relayout()
+        elif event.button() == Qt.MouseButton.MiddleButton:
+            mouse.middle_click(self.dungeon, hit)
+        elif event.button() == Qt.MouseButton.LeftButton:
+            room_under = self.node_at(scene_pos)
+            if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+                mouse.ctrl_click(self.dungeon, hit, room_under)
+            else:
+                self._press, self._press_at = mouse.Press(self.dungeon, hit, room_under), event.position()
 
     def on_move(self, event):
         press = self._press
@@ -1296,65 +1253,28 @@ class GraphPage(QWidget):
             if self.dungeon.selected_door:
                 self._draw_rubber(self.view.mapToScene(event.position().toPoint()))
             return
-        delta = event.position() - press.pos
+        delta = event.position() - self._press_at
         if not press.moved and abs(delta.x()) + abs(delta.y()) < 4:
             return
-        press.moved = True
-        press.pos = event.position()
-        if press.node is None or press.node not in self.model.pos:
+        self._press_at = event.position()
+        zoom = self.view.zoom()
+        if not press.drag(delta.x() / zoom, delta.y() / zoom):
             self._settling_size = False
             self.view.pan(delta.x(), delta.y())
-            return
-        zoom = self.view.zoom()
-        self.dungeon.drag(press.node, delta.x() / zoom, delta.y() / zoom)
 
     def on_release(self, event):
         press, self._press = self._press, None
-        self.dungeon.drop()
-        if press is None or event.button() != Qt.MouseButton.LeftButton or press.moved:
-            return
-        door = self._door_of(press.hit)
-        if press.hit.icon is not None and entrance_only(press.hit.icon):
-            # A drop or the mirror route: the player can use it
-            self.dungeon.set_entrance_used(press.hit.icon, True)
-        elif door is not None:
-            self.dungeon.click_door(door)
-        elif press.hit.check is not None:
-            # A click collects and a right click takes it back, here as for the drops; see _context
-            self.tracker.set_collected(press.hit.check, True)
-        elif press.hit.boss is not None:
-            # A click picks the room's boss and a right click takes that back; see _context
-            boss = self.top.pick_boss()
-            if boss:
-                self.dungeon.set_boss(press.hit.boss, boss)
-        elif press.hit.enemy is not None:
-            self._enemy_clicked(press.hit.enemy, undo=False)
-        elif press.hit == Hit():
-            self.dungeon.cancel_link()
-
-    def _enemy_clicked(self, enemy: tuple[str, int], undo: bool) -> None:
-        """In a seed with enemies shuffled, a click on one of a kill room's enemies picks its kind, and a right
-        click takes that back. In any other seed its kind is the original game's."""
-        if not self.model.enemy_shuffle:
-            return
-        kind = None if undo else self.top.pick_enemy()
-        if undo or kind:
-            self.dungeon.set_enemy(*enemy, kind)
+        if press is None:
+            self.dungeon.drop()
+        else:
+            self.top.run(press.release(clicked=event.button() == Qt.MouseButton.LeftButton))
 
     def on_double_click(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         self._press = None
-        hit = self.hit_at(event)
         scene_pos = self.view.mapToScene(event.position().toPoint())
-        door = self._door_of(hit)
-        if door is not None:
-            place = self.dungeon.place_beyond(door)
-            if place is not None:
-                self.dungeon.cancel_link()
-                self.add_tile_from_picker(*place)
-        elif hit == Hit():
-            self.add_tile_from_picker(scene_pos.x(), scene_pos.y())
+        self.top.run(mouse.double_click(self.dungeon, self.hit_at(event), scene_pos.x(), scene_pos.y()))
 
     def _draw_rubber(self, scene_pos: QPointF) -> None:
         """Draw the line from the door being linked to the mouse."""
@@ -1433,61 +1353,6 @@ class GraphPage(QWidget):
                 touches = focus is None or focus in (model.rooms.node(link.edge.a), model.rooms.node(link.edge.b))
                 link.set_state(faded=not touches, strong=touches and focus is not None)
 
-    # ------------------------------------------------------------- right button
-
-    def _context(self, event, hit: Hit, scene_pos: QPointF) -> None:
-        model, dungeon = self.model, self.dungeon
-        if hit.check is not None:
-            self.tracker.set_collected(hit.check, False)
-        elif hit.boss is not None:
-            dungeon.set_boss(hit.boss, None)
-        elif hit.enemy is not None:
-            self._enemy_clicked(hit.enemy, undo=True)
-        elif hit.icon is not None and entrance_only(hit.icon):
-            dungeon.set_entrance_used(hit.icon, False)
-        elif hit.door is not None:
-            icon = self.top.pick_icon(model.tab_world, dungeon.entrances_taken())
-            if icon:
-                dungeon.annotate(hit.door, icon)
-        elif hit.edge is not None:
-            if hit.edge.link is not None:
-                dungeon.remove_link(hit.edge.link)
-        elif hit.icon is not None:
-            dungeon.remove_annotation(hit.icon)
-        elif hit.node is not None:
-            # The menus say what was chosen and this acts on it. An action is given no lambda to call: Qt would keep
-            # one that holds this page alive, and the page and its window with it
-            node = hit.node
-            menu = QMenu(self)
-            pin = menu.addAction("Unpin" if node in model.fixed else "Pin in place")
-            remove = None
-            if dungeon.can_remove(node.tile):
-                menu.addSeparator()
-                remove = menu.addAction("Remove supertile…")
-            chosen = menu.exec(event.globalPosition().toPoint())
-            menu.deleteLater()
-            if chosen is pin:
-                dungeon.toggle_pinned(node)
-            elif chosen is not None and chosen is remove:
-                self.top.run(dungeon.ask_to_remove(node.tile))
-        else:
-            menu = QMenu(self)
-            menu.addAction("Fit to window", self.fit_view)
-            menu.addAction("Re-layout", self.relayout)
-            unpin = menu.addAction("Unpin all")
-            add = menu.addAction("Add supertile here…")
-            chosen = menu.exec(event.globalPosition().toPoint())
-            menu.deleteLater()
-            if chosen is unpin:
-                dungeon.unpin_all()
-            elif chosen is add:
-                self.add_tile_from_picker(scene_pos.x(), scene_pos.y())
-
     def _refresh_reach(self):
         if self._reach is not None and self._reach.isVisible():
             self._reach.refresh()
-
-    def add_tile_from_picker(self, x: float, y: float) -> None:
-        tile = self.top.pick_eg_tile(self.dungeon)
-        if tile is not None:
-            self.dungeon.add_tile(tile, x, y)

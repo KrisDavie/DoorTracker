@@ -52,11 +52,13 @@ addEventListener("pointerdown", (event) => { if (!event.target.closest(".menu"))
 // ---------------------------------------------------------------- right click menu
 
 const contextMenu = $("context-menu");
+let menuClosed = () => {}; // gives the menu's promise what was picked
 
-// entries: [label, what it does]
-function showContextMenu(x, y, entries) {
-  contextMenu.replaceChildren(...entries.map(([label, action]) => {
-    const item = element("button", { textContent: label, onclick: () => { contextMenu.hidden = true; action(); } });
+// Shows a menu of these labels at a point of the window, and returns the one picked, or null
+function showContextMenu(x, y, labels) {
+  closeContextMenu(null);
+  contextMenu.replaceChildren(...labels.map((label) => {
+    const item = element("button", { textContent: label, onclick: () => closeContextMenu(label) });
     item.setAttribute("role", "menuitem");
     return item;
   }));
@@ -65,18 +67,25 @@ function showContextMenu(x, y, entries) {
   contextMenu.style.top = `${Math.max(0, Math.min(y, innerHeight - contextMenu.offsetHeight))}px`;
   contextMenu.tabIndex = -1;
   contextMenu.focus();
+  return new Promise((resolve) => { menuClosed = resolve; });
+}
+
+function closeContextMenu(picked) {
+  contextMenu.hidden = true;
+  menuClosed(picked);
+  menuClosed = () => {};
 }
 
 contextMenu.onkeydown = (event) => {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (step) moveFocus(contextMenu, step);
-  else if (event.key === "Escape") contextMenu.hidden = true;
+  else if (event.key === "Escape") closeContextMenu(null);
   else return;
   event.preventDefault();
   event.stopPropagation();
 };
-addEventListener("pointerdown", (event) => { if (!contextMenu.contains(event.target)) contextMenu.hidden = true; });
-addEventListener("blur", () => { contextMenu.hidden = true; });
+addEventListener("pointerdown", (event) => { if (!contextMenu.contains(event.target)) closeContextMenu(null); });
+addEventListener("blur", () => closeContextMenu(null));
 // The browser's own menu is only for links. A right click on the map can open a dialog or the menu above, and the
 // browser then takes the click to be on that
 addEventListener("contextmenu", (event) => { if (!event.target.closest("a")) event.preventDefault(); });
@@ -172,13 +181,14 @@ function askQuestion(title, text, answers, { isHtml = false, isWarning = false }
 // Gives each choice its place in rows of this many
 const inRows = (choices, across) => choices.map((choice, place) => ({ ...choice, row: Math.floor(place / across), column: place % across }));
 
-// Shows pictures to pick from, and calls picked with the value of the one clicked.
+// Shows pictures to pick from, and returns the value of the one clicked, or null if the picker is closed.
 // pages: [{title, groups}], with a tab for each if there is more than one. first: the number of the one shown first
 // groups: each a list of choices in a grid of its own: {value, title, row, column, picture or else text, taken}
-function pickPicture(title, pages, size, picked, { first = 0, pixels = true } = {}) {
+function pickPicture(title, pages, size, { first = 0, pixels = true } = {}) {
   const dialog = $("picker"), tabs = dialog.querySelector(".picker-tabs");
+  let picked = null;
   const buildChoice = ({ value, title, row, column, picture, text, taken }) => {
-    const button = element("button", { title, disabled: Boolean(taken), onclick: () => { dialog.close(); picked(value); } });
+    const button = element("button", { title, disabled: Boolean(taken), onclick: () => { picked = value; dialog.close(); } });
     button.style.gridArea = `${row + 1} / ${column + 1}`;
     if (picture) button.append(element("img", { loading: "lazy", src: encodeURI(picture), alt: title, className: pixels ? "pixels" : "" }));
     else button.textContent = text;
@@ -195,4 +205,5 @@ function pickPicture(title, pages, size, picked, { first = 0, pixels = true } = 
   showPage(first);
   dialog.querySelector(".answers button").onclick = () => dialog.close();
   dialog.showModal();
+  return new Promise((resolve) => { dialog.onclose = () => resolve(picked); });
 }

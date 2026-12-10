@@ -2,6 +2,7 @@
 
 import asyncio
 
+from gui.Doors import mouse
 from gui.Doors.rooms import DOORLESS_ROOMS, SUPERTILES, Node, door_vector
 from gui.Doors.tracker import NO, YES
 from gui.qt.pickers import EgPicker
@@ -32,7 +33,7 @@ def test_a_supertile_added_at_a_door_goes_out_from_it_if_the_door_is_not_linked(
     assert dungeon.place_beyond(linked) is None
 
 
-def test_every_known_supertile_can_be_picked_and_drawn(window, app):
+def test_every_known_supertile_can_be_picked_and_drawn(window, app, monkeypatch):
     picker = EgPicker(window, window.assets, "Ice_Palace", unavailable=set())
     assert set(picker.buttons) == set(SUPERTILES)
     assert all(button.isEnabled() for button in picker.buttons.values())
@@ -42,9 +43,12 @@ def test_every_known_supertile_can_be_picked_and_drawn(window, app):
     picker.buttons[fairy].click()
     assert picker.choice == fairy
 
+    async def pick_tile(dungeon):
+        return fairy
+
     page = window.pages["Ice_Palace"]
-    window.pick_eg_tile = lambda dungeon: fairy
-    page.add_tile_from_picker(0.0, 0.0)
+    monkeypatch.setattr(window, "pick_tile", pick_tile)
+    window.run(mouse.add_tile(page.dungeon, 0.0, 0.0))
     app.processEvents()
     assert Node(*fairy) in page._rooms
     assert page._rooms[Node(*fairy)].title == "Ice Fairy"

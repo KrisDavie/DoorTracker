@@ -17,7 +17,8 @@ let frameTimes = [], drawMs = 0;
 let mouse = null; // where the mouse is over the map, from the canvas's top left corner
 let hover = { text: "" }; // what it is over: see hitAt
 let focusedRoom = null; // number of the room it is over. Links that do not touch it are faded
-let press = null; // what the mouse button went down on
+let press = null; // the mouse button held down: which, where, and whether it has been dragged
+let menuAt = [0, 0]; // where the last click was, for a menu it opens
 
 // ---------------------------------------------------------------- called by page.py
 
@@ -33,6 +34,28 @@ globalThis.page = {
   heldChanged() { heldStale = true; page.mapChanged(); },
   ask(title, text, answers, isWarning) { return askQuestion(title, text, JSON.parse(answers), { isHtml: isWarning, isWarning }); },
   warn(title, text) { askQuestion(title, text, ["OK"]); },
+  // The pickers and the menu return what was picked, or null
+  pickBoss() {
+    const bosses = contents.bosses.map((name) => ({ value: name, title: name, picture: `bosses/${name}.png` }));
+    return pickPicture("Boss", [{ groups: [inRows(bosses, 5)] }], 72);
+  },
+  pickEnemy() {
+    const kinds = contents.enemies.map((kind) => ({ value: kind, title: kind, picture: `enemies/${kind}.png` }));
+    const other = { value: contents.notAnEnemy, title: contents.notAnEnemy, text: contents.notAnEnemy };
+    return pickPicture("Enemy", [{ groups: [inRows([...kinds, other], 10)] }], 48);
+  },
+  pickIcon(waysIn) { return pickPicture("Annotate door", [{ groups: [contents.icons, JSON.parse(waysIn)] }], 40); },
+  async pickTile(name, unavailableTiles) {
+    const unavailable = new Set(JSON.parse(unavailableTiles).map(String));
+    const pages = contents.tilePages.map(({ title, groups }) => ({
+      title,
+      groups: groups.map((group) => group.map((choice) => ({ ...choice, taken: unavailable.has(String(choice.value)) }))),
+    }));
+    const first = Math.max(0, contents.tilePages.findIndex((page) => page.dungeon === name));
+    const tile = await pickPicture("Add supertile", pages, 100, { first, pixels: false });
+    return tile && JSON.stringify(tile);
+  },
+  showMenu(entries) { return showContextMenu(...menuAt, JSON.parse(entries)); },
   highlightDungeon(name) { for (const tab of $("tabs").children) tab.classList.toggle("player", tab.dataset.name === name); },
   selectDungeon(name) { showDungeon(name); },
   showAutosave(on) { $("autosave").ariaChecked = String(on); },
@@ -515,8 +538,8 @@ function worldPoint([left, top]) {
   return [(left - canvas.clientWidth / 2) / zoom + x, (top - canvas.clientHeight / 2) / zoom + y];
 }
 
-// What is at a point of the canvas: its text, the number of the room it is on if it is on one, and one of icon, door,
-// plate, check or link if it is one of those. link is a number; for one the player did not make it is null
+// What is at a point of the canvas, drawn on top there: its text, the number of the room it is on if it is on one, and
+// one of icon, door, plate, check or link if it is one of those. link is its number in the scene
 function hitAt(point) {
   const [x, y] = worldPoint(point), { zoom } = cameras[shown];
   const icon = scene.icons.findLast((icon) => {
@@ -561,13 +584,14 @@ function hitAt(point) {
   context.lineWidth = 9;
   const link = scene.links.findLastIndex((link) => context.isPointInStroke(link.path, x, y));
   context.restore();
-  if (link >= 0) return { link: scene.links[link].tracked ? link : null, room, text: scene.links[link].text };
+  if (link >= 0) return { link, room, text: scene.links[link].text };
   return room === undefined ? { text: "" } : { room, text: scene.rooms[room].text };
 }
 
-const isBackground = (hit) => hit.room === undefined && hit.link === undefined;
-// The door that a click on this is a click on. An annotation covers its door
-const doorOf = ({ door, icon }) => door ?? (icon && !icon.lobby ? icon.door : undefined);
+// What hitAt found, as page.py's Page takes it
+const found = (hit) => JSON.stringify({
+  icon: hit.icon?.door, door: hit.door, link: hit.link, boss: hit.plate?.boss, enemy: hit.plate?.enemy, check: hit.check, room: hit.room,
+});
 
 function updateHover() {
   hoverStale = false;
@@ -588,88 +612,16 @@ function mouseMoved(point) {
 
 const ready = () => cameras[shown];
 
-// The pickers and menus act on the map they were opened on. Auto-tracking can show another while one is open
-
-function pickBoss(map, tile) {
-  const bosses = contents.bosses.map((name) => ({ value: name, title: name, picture: `bosses/${name}.png` }));
-  pickPicture("Boss", [{ groups: [inRows(bosses, 5)] }], 72, (name) => map.set_boss(ui.tile(...tile), name));
-}
-
-function pickEnemy(map, enemy) {
-  const kinds = contents.enemies.map((kind) => ({ value: kind, title: kind, picture: `enemies/${kind}.png` }));
-  const other = { value: contents.notAnEnemy, title: contents.notAnEnemy, text: contents.notAnEnemy };
-  pickPicture("Enemy", [{ groups: [inRows([...kinds, other], 10)] }], 48, (kind) => map.set_enemy(...enemy, kind));
-}
-
-function pickIcon(map, door) {
-  pickPicture("Annotate door", [{ groups: [contents.icons, JSON.parse(ui.ways_in())] }], 40, (icon) => map.annotate(door, icon));
-}
-
-function pickTile(map, x, y) {
-  const unavailable = new Set(JSON.parse(ui.unavailable_tiles()).map(String));
-  const pages = contents.tilePages.map(({ title, groups }) => ({
-    title,
-    groups: groups.map((group) => group.map((choice) => ({ ...choice, taken: unavailable.has(String(choice.value)) }))),
-  }));
-  const first = Math.max(0, contents.tilePages.findIndex((page) => page.dungeon === shown));
-  pickPicture("Add supertile", pages, 100, (tile) => map.add_tile(ui.tile(...tile), x, y), { first, pixels: false });
-}
-
-function leftClick({ hit, map }) {
-  if (hit.icon?.entranceOnly) map.set_entrance_used(hit.icon.door, true);
-  else if (doorOf(hit)) map.click_door(doorOf(hit));
-  else if (hit.check) tracker.set_collected(hit.check, true);
-  else if (hit.plate?.boss) pickBoss(map, hit.plate.boss);
-  else if (hit.plate && settings.enemy_shuffle) pickEnemy(map, hit.plate.enemy);
-  else if (isBackground(hit)) map.cancel_link();
-}
-
-function middleClick({ hit, map, node }) {
-  if (node && !hit.icon && !hit.door && hit.link === undefined) map.toggle_expanded(node);
-}
-
-function rightClick({ hit, map, room, node, link }, event) {
-  // undefined is None in Python: no pick
-  if (hit.icon?.entranceOnly) map.set_entrance_used(hit.icon.door, false);
-  else if (hit.icon) map.remove_annotation(hit.icon.door);
-  else if (hit.door) pickIcon(map, hit.door);
-  else if (hit.check) tracker.set_collected(hit.check, false);
-  else if (hit.plate?.boss) map.set_boss(ui.tile(...hit.plate.boss), undefined);
-  else if (hit.plate) {
-    if (settings.enemy_shuffle) map.set_enemy(...hit.plate.enemy, undefined);
-  } else if (link) map.remove_link(link);
-  else if (node) {
-    showContextMenu(event.clientX, event.clientY, [
-      [room.pinned ? "Unpin" : "Pin in place", () => map.toggle_pinned(node)],
-      ...(room.removable ? [["Remove supertile…", () => map.ask_to_remove(node.tile)]] : []),
-    ]);
-  } else if (isBackground(hit)) {
-    const [x, y] = worldPoint([event.offsetX, event.offsetY]);
-    showContextMenu(event.clientX, event.clientY, [
-      ["Fit to window", fit],
-      ["Re-layout", relayout],
-      ["Unpin all", () => map.unpin_all()],
-      ["Add supertile here…", () => pickTile(map, x, y)],
-    ]);
-  }
-}
+// What a click does is decided in gui/Doors/mouse.py. Python is given what is under the mouse when a button goes down
 
 canvas.onpointerdown = (event) => {
   if (!ready() || press) return;
   if (event.button === 1) event.preventDefault(); // no autoscroll
-  canvas.setPointerCapture(event.pointerId);
   mouseMoved([event.offsetX, event.offsetY]);
-  press = {
-    hit: hover,
-    map: dungeon,
-    // Not by their numbers, which can be others' by the time the button is let go
-    room: scene.rooms[hover.room],
-    node: hover.room === undefined ? null : ui.node(hover.room),
-    link: hover.link === undefined || hover.link === null ? null : ui.link(hover.link),
-    button: event.button,
-    at: [event.clientX, event.clientY],
-    moved: false,
-  };
+  if (event.button === 0 && event.ctrlKey) return ui.ctrl_click(found(hover));
+  canvas.setPointerCapture(event.pointerId);
+  ui.press(found(hover));
+  press = { button: event.button, at: [event.clientX, event.clientY], moved: false };
 };
 canvas.onpointermove = (event) => {
   if (!ready()) return;
@@ -679,23 +631,22 @@ canvas.onpointermove = (event) => {
   if (press.button !== 0 || (!press.moved && Math.hypot(dx, dy) < 4)) return;
   press.moved = true;
   press.at = [event.clientX, event.clientY];
-  if (press.node) press.map.drag(press.node, dx / camera.zoom, dy / camera.zoom);
-  else moveCamera(camera.x - dx / camera.zoom, camera.y - dy / camera.zoom, camera.zoom);
+  if (!ui.drag(dx / camera.zoom, dy / camera.zoom)) moveCamera(camera.x - dx / camera.zoom, camera.y - dy / camera.zoom, camera.zoom);
 };
-canvas.onpointerup = (event) => {
-  if (!press || event.button !== press.button) return;
-  const ended = press;
+// With two buttons down, the browser gives a pointerup only for the last let go. Whichever it is ends the press
+canvas.onpointerup = async (event) => {
+  if (!press) return;
+  const clicked = !press.moved && event.button === press.button ? event.button : null;
   press = null;
-  if (ended.moved) ended.map.drop();
-  else if (ended.button === 1) middleClick(ended);
-  else if (ended.button === 2) rightClick(ended, event);
-  else if (ended.button === 0 && event.ctrlKey) {
-    if (ended.node) ended.map.toggle_pinned(ended.node);
-  } else if (ended.button === 0) leftClick(ended);
+  menuAt = [event.clientX, event.clientY];
+  const picked = await ui.release(clicked, ...worldPoint([event.offsetX, event.offsetY]));
+  if (picked === "Fit to window") fit();
+  else if (picked === "Re-layout") relayout();
 };
-canvas.onpointercancel = () => {
-  press?.map.drop();
+canvas.onpointercancel = async () => {
+  if (!press) return;
   press = null;
+  await ui.release(null, 0, 0);
 };
 canvas.onpointerleave = () => { if (ready() && !press) mouseMoved(null); };
 canvas.onwheel = (event) => {
@@ -706,16 +657,10 @@ canvas.onwheel = (event) => {
   const zoom = Math.min(Math.max(camera.zoom * Math.exp(-event.deltaY / 600), 0.1), 8), scale = camera.zoom / zoom;
   moveCamera(x + (camera.x - x) * scale, y + (camera.y - y) * scale, zoom);
 };
-canvas.ondblclick = (event) => {
+canvas.ondblclick = async (event) => {
   if (!ready()) return;
   mouseMoved([event.offsetX, event.offsetY]);
-  const door = doorOf(hover);
-  if (door) {
-    const place = dungeon.place_beyond(door);
-    if (!place) return;
-    dungeon.cancel_link();
-    pickTile(dungeon, ...place);
-  } else if (isBackground(hover)) pickTile(dungeon, ...worldPoint(mouse));
+  await ui.double_click(found(hover), ...worldPoint(mouse));
 };
 new ResizeObserver(redraw).observe(canvas);
 

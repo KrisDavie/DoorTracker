@@ -27,6 +27,7 @@ from PIL import Image, ImageDraw  # noqa: E402
 # What page.py imports, so that sys.modules then has every file the page needs
 import gui.Doors.choices  # noqa: E402, F401
 import gui.Doors.hover  # noqa: E402, F401
+import gui.Doors.mouse  # noqa: E402, F401
 import gui.Doors.tracker  # noqa: E402, F401
 from data.doors_sprite_data import CHICKEN, ITEM_SHEET_PATH, POT_PATH, all_icons  # noqa: E402
 from data.room_bounds import room_bounds  # noqa: E402

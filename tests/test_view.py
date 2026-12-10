@@ -1,11 +1,14 @@
 """Mouse handling in the map view, driven with real mouse events."""
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer
 from PySide6.QtGui import QTransform
 from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
 
+from gui.Doors import mouse
+from gui.Doors.mouse import Hit
 from gui.Doors.rooms import DOORS, SUPERTILES
-from gui.qt.graph_page import CountsItem, DoorsItem, Hit, IconItem, PlayerItem
+from gui.qt.graph_page import CountsItem, DoorsItem, IconItem, PlayerItem
 from support import grow, open_doors, positions
 
 
@@ -114,10 +117,30 @@ def test_clicking_an_annotation_clicks_the_door_under_it(window, app, monkeypatc
     assert page.dungeon.selected_door == door
     page.dungeon.cancel_link()
 
+    async def pick_tile(dungeon):
+        return (1, 1)
+
     places = []
-    monkeypatch.setattr(page, "add_tile_from_picker", lambda x, y: places.append((x, y)))
+    monkeypatch.setattr(window, "pick_tile", pick_tile)
+    monkeypatch.setattr(page.dungeon, "add_tile", lambda tile, x, y: places.append((x, y)))
     QTest.mouseDClick(viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, point)
     assert places == [page.dungeon.place_beyond(door)]
+
+
+def test_a_rooms_right_click_menu_pins_it(window, app):
+    page = page_with_map(window, app)
+    node = next(iter(page._rooms))
+
+    def pick_the_first_entry():
+        menu = QApplication.activePopupWidget()
+        assert menu is not None
+        assert [action.text() for action in menu.actions()][0] == mouse.PIN
+        QTest.keyClick(menu, Qt.Key.Key_Down)
+        QTest.keyClick(menu, Qt.Key.Key_Return)
+
+    QTimer.singleShot(0, pick_the_first_entry)
+    QTest.mouseClick(page.view.viewport(), Qt.MouseButton.RightButton, Qt.KeyboardModifier.NoModifier, point_on(page, Hit(node=node)))
+    assert node in page.model.fixed
 
 
 def test_dragging_moves_the_whole_block_and_pins_nothing(window, app):
